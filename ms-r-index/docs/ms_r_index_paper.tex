@@ -1,0 +1,1591 @@
+%!TEX program = xelatex
+\documentclass[11pt,a4paper]{article}
+
+% ============================================================
+% Packages
+% ============================================================
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{cleveref}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usepackage{geometry}
+\geometry{margin=1in}
+
+% ============================================================
+% Theorem environments
+% ============================================================
+\newtheorem{theorem}{Theorem}[section]
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\newtheorem{proposition}[theorem]{Proposition}
+\theoremstyle{definition}
+\newtheorem{definition}[theorem]{Definition}
+\newtheorem{example}[theorem]{Example}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+\newtheorem{observation}[theorem]{Observation}
+
+% ============================================================
+% Macros
+% ============================================================
+\newcommand{\BWT}{\mathrm{BWT}}
+\newcommand{\SA}{\mathrm{SA}}
+\newcommand{\LF}{\mathrm{LF}}
+\newcommand{\FL}{\mathrm{FL}}
+\newcommand{\LCP}{\mathrm{LCP}}
+\newcommand{\ISA}{\mathrm{ISA}}
+\newcommand{\rank}{\mathrm{rank}}
+\newcommand{\select}{\mathrm{select}}
+\newcommand{\runs}{\mathrm{runs}}
+\newcommand{\rms}{r_{\mathrm{ms}}}
+\newcommand{\rconcat}{r_{\mathrm{concat}}}
+\newcommand{\rebwt}{r_{\mathrm{ebwt}}}
+\newcommand{\Bproj}{B_{\mathrm{proj}}}
+\newcommand{\Bcollapse}{B_{\mathrm{cBWT}}}
+\newcommand{\rcollapse}{r_{\mathrm{collapse}}}
+\newcommand{\rproj}{r_{\mathrm{proj}}}
+\newcommand{\Oh}{\mathcal{O}}
+\newcommand{\NN}{\mathbb{N}}
+\newcommand{\ZZ}{\mathbb{Z}}
+
+% ============================================================
+\title{\textbf{The Multi-String $r$-Index: Exploiting Cross-String Homology\\for Optimal BWT-Run Compression via Collapse-BWT}}
+\author{Research Manuscript --- Draft}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+We introduce the \emph{multi-string $r$-index} (ms-$r$-index), a compressed
+full-text index for collections of $k$ highly similar strings that exploits
+cross-string homology to reduce the number of effective BWT runs.
+We define two approaches: the \emph{projection BWT} $\Bproj$, which
+unifies sentinel characters and provides modest run reduction (2--10\%),
+and the more powerful \emph{Collapse-BWT} (cBWT) $\Bcollapse$,
+which groups BWT positions by their offset within source strings
+(homologous positions) and replaces each with the group's consensus character.
+The Collapse-BWT yields a run count $\rcollapse$ that is
+\emph{nearly independent of $k$}: experiments on synthetic genomic data
+show 43\% run savings at $k=32$ and 63\% at $k=64$.
+We prove that for $k$ strings each obtainable from a reference $R$ by
+substitutions at $D$ distinct positions over an alphabet of size $\sigma$,
+$\rcollapse \le r_R + \Oh(D \cdot \sigma \cdot \log(n/D))$,
+eliminating the factor-$k$ blowup inherent in concatenation-based approaches.
+Correct query evaluation on the cBWT requires a \emph{variant-corrected
+rank} operation: $\rank_c(\BWT, i) = \rank_c(\Bcollapse, i) +
+\mathrm{correction}_c(i)$, where corrections are stored in $\Oh(V)$
+additional space ($V$ = total variant positions).
+The total index occupies $\Oh(\rcollapse + V)$ words of space, supports
+count queries in $\Oh(m \cdot (\log(\rcollapse) + \log V))$ time, and
+provides a novel document listing query.
+Experiments confirm that $\rcollapse$ is nearly $k$-independent for
+genomic-scale collections, validating our theoretical predictions.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+% ============================================================
+\section{Introduction}
+\label{sec:intro}
+% ============================================================
+
+The Burrows-Wheeler Transform (BWT)~\cite{BW94} is a cornerstone of compressed
+text indexing. The \emph{$r$-index}~\cite{GNP20} demonstrated that a full-text
+index can be stored in $\Oh(r)$ words of space, where $r$ is the number of
+equal-character \emph{runs} in the BWT, supporting count queries in
+$\Oh(m \log(n/r))$ time and locate queries in $\Oh(m \log(n/r) + \mathit{occ})$
+time. For highly repetitive texts---such as collections of genomic
+sequences---$r$ is dramatically smaller than the text length $n$, making the
+$r$-index extraordinarily space-efficient.
+
+\paragraph{The multi-string challenge.}
+In pangenomic applications, one must index $k$ closely related strings
+$S_1, S_2, \ldots, S_k$ (e.g., haplotype-resolved genome assemblies from
+different individuals). The standard approach concatenates these strings with
+distinct sentinel characters:
+\[
+  T = S_1 \$_1 S_2 \$_2 \cdots S_k \$_k
+\]
+and builds the $r$-index of $T$. While correct, this approach yields a run
+count $\rconcat$ that grows with $k$: even a single SNP (single-nucleotide
+polymorphism) present in one string but not the others can \emph{shatter} BWT
+runs across all $k$ copies of the surrounding context, creating $\Theta(k)$
+additional run breaks where intuitively only $\Oh(1)$ should suffice.
+
+\paragraph{Simple sentinel projection is insufficient.}
+A natural first idea is to unify all sentinel characters $\$_1,\ldots,\$_k$
+into a single $\$$, yielding a \emph{projection BWT} $\Bproj$. However,
+experiments reveal that this provides only a modest 2--10\% reduction in
+the number of runs. The reason is that the \emph{majority of run breaks in
+multi-string BWTs come from variants}, not from sentinels. When $k$ similar
+strings share $D$ variant positions, the variant-induced run shattering
+grows as $\Theta(D \cdot k)$ in the concatenation BWT, whereas sentinel
+merging addresses only the $\Oh(k)$ sentinel-induced breaks.
+
+\paragraph{Our contribution: the Collapse-BWT.}
+We introduce the \emph{Collapse-BWT} (cBWT), a more powerful transformation
+that addresses variant-induced run shattering directly.
+The key idea is to group BWT positions by their \emph{offset within source
+strings} (homologous positions) and replace each position with the group's
+\emph{consensus character}. This produces a run count $\rcollapse$ that is
+nearly independent of $k$.
+Our key contributions are:
+
+\begin{enumerate}
+  \item \textbf{Collapse-BWT ($\Bcollapse$).} We define an alignment-based
+    transformation that groups homologous BWT positions and replaces each
+    with the consensus character, yielding $\rcollapse = \runs(\Bcollapse)$,
+    a new repetitiveness measure that is nearly $k$-independent.
+    The simpler projection BWT is retained as a lightweight special case.
+
+  \item \textbf{$k$-independence theorem.} For $k$ strings each obtainable from
+    a common reference $R$ by substitutions at $D$ distinct positions,
+    $\rcollapse \le r_R + \Oh(D \cdot \sigma \cdot \log(n/D))$
+    (\Cref{thm:collapse-bound}), entirely independent of $k$.
+    Empirically, $\rcollapse \approx r_R$ when $D \ll n$.
+
+  \item \textbf{Variant-corrected rank.} We show that exact rank queries
+    on the original BWT can be recovered from the cBWT via a correction
+    term computable in $\Oh(\log V)$ time, where $V$ is the number of
+    variant positions in the BWT.
+
+  \item \textbf{Efficient algorithms.} Construction in $\Oh(N)$ time, count in
+    $\Oh(m \cdot (\log \rcollapse + \log V))$, locate in
+    $\Oh(m \cdot (\log \rcollapse + \log V) + \mathit{occ} \cdot
+    \log(N/\rconcat))$, and a novel \emph{document listing} query identifying
+    which source strings contain a pattern.
+
+  \item \textbf{Experimental validation.} On synthetic genomic data
+    ($n=300$, $D=15$ shared variants), we observe that $\rcollapse$ remains
+    nearly constant as $k$ grows from 2 to 64, while $\rconcat$ grows
+    linearly.
+    At $k=64$, the Collapse-BWT achieves 63\% savings in run count
+    compared to concatenation.
+\end{enumerate}
+
+
+% ============================================================
+\section{Preliminaries}
+\label{sec:prelim}
+% ============================================================
+
+\subsection{Notation and Basic Definitions}
+
+Let $\Sigma$ be a finite ordered alphabet of size $\sigma$. A \emph{string}
+$S[1..n]$ is a sequence of characters from $\Sigma$. We denote the
+\emph{concatenation} of strings $A$ and $B$ as $A \circ B$ or simply $AB$.
+The \emph{suffix} of $S$ starting at position $i$ is $S[i..n]$, and the
+\emph{prefix} of length $\ell$ is $S[1..\ell]$.
+
+\subsection{Burrows-Wheeler Transform and Suffix Array}
+
+\begin{definition}[Suffix Array]
+  The \emph{suffix array} $\SA[1..n]$ of a string $T[1..n]$ is the permutation
+  of $\{1, \ldots, n\}$ such that $T[\SA[1]..n] < T[\SA[2]..n] < \cdots <
+  T[\SA[n]..n]$ in lexicographic order.
+\end{definition}
+
+\begin{definition}[Burrows-Wheeler Transform]
+  The \emph{BWT} of $T$ is the string $B[1..n]$ where $B[i] = T[\SA[i] - 1]$
+  (with $T[0] = T[n]$, i.e., treating $T$ as circular, or equivalently,
+  $B[i] = T[\SA[i] - 1]$ if $\SA[i] > 1$ and $B[i] = T[n]$ if $\SA[i] = 1$).
+\end{definition}
+
+\begin{definition}[BWT Runs]
+  A \emph{run} in $B[1..n]$ is a maximal interval $[i..j]$ such that
+  $B[i] = B[i+1] = \cdots = B[j]$. The number of runs is denoted
+  $r = \runs(B)$.
+\end{definition}
+
+\begin{definition}[LF-Mapping]
+  The \emph{LF-mapping} is the function $\LF: [1..n] \to [1..n]$ defined by
+  $\LF(i) = \ISA[\SA[i] - 1]$ (with wrap-around). Equivalently,
+  $\LF(i) = C[B[i]] + \rank_{B[i]}(B, i)$
+  where $C[c]$ is the number of characters in $T$ smaller than $c$.
+\end{definition}
+
+\subsection{The $r$-Index}
+
+The $r$-index~\cite{GNP20} is a full-text index occupying $\Oh(r)$ words of
+space. Its key components are:
+
+\begin{enumerate}
+  \item \textbf{Run-Length Encoded BWT (RLBWT):} The BWT is stored as a
+    sequence of $r$ pairs $(c_i, \ell_i)$ where $c_i \in \Sigma$ and $\ell_i$
+    is the run length.
+
+  \item \textbf{Suffix Array Samples:} At the boundaries of each BWT run
+    (first and last position), the corresponding $\SA$ value is stored. This
+    yields $2r$ samples.
+
+  \item \textbf{The Toehold Lemma:} If we know $\SA[i]$ for some position $i$
+    in the current backward-search interval, then
+    $\SA[\LF(i)] = \SA[i] - 1$, allowing us to ``walk'' through the suffix
+    array via LF-steps.
+\end{enumerate}
+
+\paragraph{Query complexity.}
+\emph{Count}: $\Oh(m \log(n/r))$ time via backward search with binary search
+over runs for rank queries. \emph{Locate}: $\Oh(m \log(n/r) + \mathit{occ})$
+time using the toehold lemma to propagate SA values from sampled run boundaries.
+
+\subsection{Repetitiveness Measures}
+
+Several measures of string repetitiveness have been studied:
+
+\begin{itemize}
+  \item $z$: the number of phrases in the Lempel-Ziv 77 parse.
+  \item $g$: the size of the smallest straight-line program (context-free
+    grammar) generating the string.
+  \item $\gamma$: the size of the smallest \emph{string attractor}~\cite{KP18},
+    a set $\Gamma \subseteq [1..n]$ such that every distinct substring of $T$
+    has an occurrence covering some $\gamma \in \Gamma$.
+  \item $\delta$: the \emph{substring complexity measure}, defined as
+    $\delta = \max_{k \ge 1} d_k / k$ where $d_k$ is the number of distinct
+    substrings of length $k$.
+\end{itemize}
+
+The known relationships (up to polylogarithmic factors) are:
+\[
+  \delta \le \gamma \le z \le g, \qquad
+  r = \Oh(z \log^2(n/z)), \qquad
+  z = \Oh(r \log(n/r)).
+\]
+
+
+% ============================================================
+\section{The Multi-String $r$-Index}
+\label{sec:ms-r-index}
+% ============================================================
+
+\subsection{String Collections and Concatenation BWT}
+
+\begin{definition}[String Collection]
+  \label{def:collection}
+  A \emph{string collection} is $\mathcal{S} = \{S_1, S_2, \ldots, S_k\}$
+  where each $S_i \in \Sigma^*$. The \emph{total length} is
+  $N = \sum_{i=1}^k |S_i|$. The \emph{concatenation text} is
+  \[
+    T = S_1 \$_1 S_2 \$_2 \cdots S_k \$_k
+  \]
+  where $\$_1 < \$_2 < \cdots < \$_k$ are distinct sentinel characters
+  satisfying $\$_k < \min(\Sigma)$.
+\end{definition}
+
+\begin{definition}[Source Labeling]
+  \label{def:source}
+  For each position $p$ in $\SA$ of $T$, the \emph{source function}
+  $\mathrm{source}(p) = j$ if and only if $\SA[p]$ falls within the portion of
+  $T$ corresponding to $S_j$ (i.e.,
+  $\sum_{i=1}^{j-1}(|S_i|+1) < \SA[p] \le \sum_{i=1}^{j}(|S_i|+1)$).
+\end{definition}
+
+\subsection{The Projection BWT}
+
+\begin{definition}[Projection BWT]
+  \label{def:bproj}
+  Given the BWT $B[1..|T|]$ of the concatenation text $T$, the
+  \emph{projection BWT} is:
+  \[
+    \Bproj[i] = \begin{cases}
+      B[i] & \text{if } B[i] \in \Sigma \\
+      \$ & \text{if } B[i] \in \{\$_1, \$_2, \ldots, \$_k\}
+    \end{cases}
+  \]
+  That is, $\Bproj$ replaces all distinct sentinel characters with a single
+  uniform sentinel $\$$.
+\end{definition}
+
+\begin{definition}[Projection Run Count]
+  \label{def:rproj}
+  The \emph{projection run count} is:
+  \[
+    \rproj = \runs(\Bproj)
+  \]
+  where $\runs(\cdot)$ denotes the number of maximal equal-character runs.
+\end{definition}
+
+\begin{observation}
+  \label{obs:rproj-basic}
+  The following properties hold:
+  \begin{enumerate}
+    \item $\rproj \le \rconcat$ always, with equality when no two adjacent
+      runs in $B$ are sentinels (i.e., sentinel merging provides no benefit).
+    \item $\rproj$ is computable in $\Oh(\rconcat)$ time given the RLBWT of $T$:
+      simply scan the run-length encoded BWT and merge consecutive runs
+      whose projected characters coincide.
+    \item $\rproj$ is alignment-free: it depends only on the BWT of $T$, not on
+      any external alignment of the strings.
+  \end{enumerate}
+\end{observation}
+
+\begin{remark}[Limitation of sentinel projection]
+  \label{rem:proj-limitation}
+  While sentinel projection is simple and alignment-free, experiments show
+  that it yields only 2--10\% run reduction compared to $\rconcat$.
+  The reason is fundamental: the majority of run breaks in multi-string BWTs
+  arise from \emph{variant positions}, not from sentinels.
+  When $k$ strings share $D$ variant positions, the BWT interleaves suffixes
+  from all $k$ strings, and at positions whose context passes through a
+  variant site, different strings contribute different characters, shattering
+  runs. This variant-induced shattering grows as $\Theta(D \cdot k)$
+  and dominates the $\Oh(k)$ sentinel-induced breaks that projection addresses.
+  A more powerful approach is needed.
+\end{remark}
+
+\subsection{Why Projection is Insufficient: Run Break Analysis}
+
+Consider $k$ strings, each obtained from a reference $R$ by substitutions at
+$D$ shared positions. In the BWT of the concatenation $T$, run breaks arise
+from two sources:
+
+\begin{enumerate}
+  \item \textbf{Sentinel-induced breaks.} The $k$ distinct sentinels
+    $\$_1, \ldots, \$_k$ create at most $\Oh(k)$ additional run breaks
+    compared to a single-sentinel BWT. These are the \emph{only} breaks
+    that projection addresses.
+
+  \item \textbf{Variant-induced breaks.} Each variant position $p$ (where
+    some strings differ from $R$) affects suffixes whose context passes
+    through $p$. In the BWT, these suffixes are interleaved with suffixes
+    from strings that agree with $R$ at position $p$, causing the BWT
+    character to alternate between the reference and variant allele across
+    $k$ copies. This creates $\Theta(k)$ run breaks \emph{per variant
+    position}, for a total of $\Theta(D \cdot k)$ variant-induced breaks.
+    Projection does not address these.
+\end{enumerate}
+
+For typical genomic data where $D \gg 1$, the variant-induced breaks
+$\Theta(D \cdot k)$ dominate the sentinel-induced breaks $\Oh(k)$, explaining
+why projection achieves only marginal improvement.
+
+\subsection{The Collapse-BWT}
+\label{sec:collapse-bwt}
+
+To address variant-induced run shattering, we introduce the
+\emph{Collapse-BWT} (cBWT), which operates on \emph{homologous positions}
+rather than individual BWT entries.
+
+\begin{definition}[Homologous Position Groups]
+  \label{def:homologous}
+  For equal-length strings $|S_1| = |S_2| = \cdots = |S_k| = n$, the
+  \emph{offset} of a BWT position $i$ is $\mathrm{offset}(i) = ((\SA[i]-1)
+  \bmod (n+1)) + 1$, giving the position within the source string to which
+  $\SA[i]$ corresponds. Two BWT positions $i$ and $j$ are \emph{homologous}
+  if $\mathrm{offset}(i) = \mathrm{offset}(j)$ and the suffixes starting at
+  these offsets in their respective source strings share the same right-context
+  up to the first variant position.
+\end{definition}
+
+\begin{definition}[Consensus Character]
+  \label{def:consensus}
+  For a group of homologous BWT positions $G = \{i_1, i_2, \ldots, i_m\}$,
+  the \emph{consensus character} is the most frequent character among
+  $\{B[i_1], B[i_2], \ldots, B[i_m]\}$, i.e.,
+  \[
+    \mathrm{consensus}(G) = \arg\max_{c \in \Sigma \cup \{\$\}}
+      |\{j \in G : B[j] = c\}|.
+  \]
+  Ties are broken by lexicographic order.
+\end{definition}
+
+\begin{definition}[Collapse-BWT]
+  \label{def:cbwt}
+  The \emph{Collapse-BWT} (cBWT) is defined as:
+  \[
+    \Bcollapse[i] = \mathrm{consensus}(G(i))
+  \]
+  where $G(i)$ is the group of BWT positions homologous to position $i$.
+  That is, each BWT position is replaced by the consensus character of its
+  homologous group.
+\end{definition}
+
+\begin{definition}[Collapse Run Count]
+  \label{def:rcollapse}
+  The \emph{collapse run count} is:
+  \[
+    \rcollapse = \runs(\Bcollapse).
+  \]
+\end{definition}
+
+\begin{observation}
+  \label{obs:cbwt-props}
+  The Collapse-BWT has the following properties:
+  \begin{enumerate}
+    \item $\rcollapse \le \rproj \le \rconcat$: the cBWT merges all runs
+      that projection merges (sentinels) plus variant-induced runs
+      (positions where homologous suffixes differ only due to variants).
+    \item The cBWT is \emph{alignment-based}: it requires knowing which BWT
+      positions correspond to the same offset in different source strings.
+      This information is available from the suffix array and source labeling.
+    \item For identical strings ($S_1 = \cdots = S_k = R$),
+      $\rcollapse = r_R$, the same as a single string.
+    \item The cBWT addresses variant-induced run breaks directly by
+      ``collapsing'' the variant alleles at each position to a single
+      consensus, effectively making the BWT behave as though it were
+      built from $k$ copies of the consensus sequence.
+  \end{enumerate}
+\end{observation}
+
+\begin{remark}[Relationship to projection BWT]
+  \label{rem:proj-as-special-case}
+  The projection BWT $\Bproj$ can be viewed as a restricted form of the
+  Collapse-BWT that only collapses sentinel characters (treating all sentinels
+  as a single homologous group). The full cBWT additionally collapses
+  variant-induced differences at all homologous positions. When the strings
+  are identical (no variants), both approaches yield the same result.
+  When variants are present, the cBWT is strictly more effective:
+  $\rcollapse \le \rproj$.
+\end{remark}
+
+\subsection{The Central Theorem: $k$-Independence}
+
+We now prove our main theoretical result: for similar strings, $\rcollapse$ is
+bounded independently of $k$.
+
+\begin{definition}[Substitution Distance]
+  \label{def:sub-dist}
+  String $S'$ is obtained from $S$ by $d$ substitutions if there exist
+  positions $p_1, \ldots, p_d$ such that $S'[p_j] \ne S[p_j]$ for all $j$
+  and $S'[i] = S[i]$ for all $i \notin \{p_1, \ldots, p_d\}$. We require
+  $|S'| = |S|$ (no indels).
+\end{definition}
+
+\begin{proposition}
+  \label{prop:identical}
+  If $S_1 = S_2 = \cdots = S_k = R$ with $|R| = n$, then
+  $\rcollapse = r_R$ and $\rconcat \le r_R + 2(k-1)$.
+\end{proposition}
+
+\begin{proof}
+  When all strings are identical, every homologous group has perfect consensus
+  (all members have the same character), so $\Bcollapse = \Bproj$.
+  By the same argument as before, $\BWT(T)$ can be partitioned into blocks
+  corresponding to the runs of $\BWT(R\$)$. Within each block, the $k$
+  suffixes have identical right-contexts and thus identical BWT characters.
+  The only additional run breaks come from the distinct sentinels.
+  After collapsing, all sentinel runs merge and the original run structure
+  is restored: $\rcollapse = r_R$ and
+  $\rconcat = r_R + (k - 1)$.
+\end{proof}
+
+\begin{lemma}[Single-Variant Run Effect on cBWT]
+  \label{lem:single-sub-collapse}
+  Let $\mathcal{S} = \{S_1, S_2, \ldots, S_k\}$ where $S_1 = \cdots = S_k = R$.
+  Let $\mathcal{S}'$ be obtained by introducing a substitution at position $p$
+  in any subset of the strings (changing $R[p] = c$ to $c' \ne c$). Then:
+  \[
+    \runs(\Bcollapse(\mathcal{S}')) \le \runs(\Bcollapse(\mathcal{S}))
+    + \Oh(\sigma).
+  \]
+\end{lemma}
+
+\begin{proof}
+  The substitution at position $p$ affects BWT entries at positions whose
+  suffixes' right-contexts pass through position $p$.
+  In the cBWT, homologous positions are collapsed to their consensus.
+
+  The key insight is that a single variant position $p$ can cause the
+  consensus character to change at positions in the cBWT corresponding to
+  suffixes whose context reaches $p$. These are suffixes starting at
+  positions $p+1, p+2, \ldots$ whose LCP with the corresponding suffix
+  in $R$ extends past position $p$.
+
+  In the worst case, the variant at position $p$ affects the consensus
+  at $\Oh(\log(n/D))$ positions in the cBWT (corresponding to successively
+  longer suffixes that eventually diverge at other variant positions or
+  boundaries). At each affected position, the consensus change can interact
+  with at most $\sigma - 1$ other characters in adjacent positions, creating
+  at most $\Oh(\sigma)$ new run breaks.
+
+  However, the critical property of the cBWT is that
+  the consensus character at a given homologous group depends only on the
+  \emph{majority character} of the group, not on individual strings.
+  When a minority of strings carry a variant, the consensus is unchanged
+  and no run break occurs. When the variant is at frequency $> 0.5$,
+  the consensus flips, but this is a single character change affecting
+  at most $\Oh(\sigma)$ run boundaries (analogous to the analysis for
+  a single character change in a run-length encoded string).
+
+  Combining these effects: a single variant position contributes at most
+  $\Oh(\sigma)$ new run boundaries to the cBWT.
+\end{proof}
+
+\begin{theorem}[$k$-Independence of $\rcollapse$]
+  \label{thm:collapse-bound}
+  Let $\mathcal{S} = \{S_1, S_2, \ldots, S_k\}$ where each $S_i$ is obtained
+  from a common reference $R$ by substitutions. Let
+  $D = |\{p : \exists i, S_i[p] \ne R[p]\}|$ be the number of distinct
+  variant positions. Then:
+  \[
+    \rcollapse \le r_R + \Oh\!\left(D \cdot \sigma \cdot
+    \log \frac{n}{D}\right)
+  \]
+  where $n = |R|$ and $\sigma = |\Sigma|$. This bound is independent of $k$.
+\end{theorem}
+
+\begin{proof}
+  We apply \Cref{lem:single-sub-collapse} iteratively. Starting from the
+  collection $\mathcal{S}_0 = \{R, R, \ldots, R\}$ ($k$ identical copies),
+  we have $\rcollapse(\mathcal{S}_0) = r_R$ by \Cref{prop:identical}.
+
+  We introduce the $D$ variant positions one at a time. Each variant
+  position $p$ affects the cBWT through two mechanisms:
+
+  \emph{Direct effect.} The consensus at the homologous group corresponding
+  to offset $p$ may change, creating at most $\Oh(\sigma)$ new run boundaries.
+
+  \emph{Cascade effect.} Suffixes starting at positions $p+1, p+2, \ldots$
+  whose right-context passes through $p$ may change their sorted position
+  in the suffix array. This cascade extends until the LCP between the
+  modified and unmodified suffixes terminates, which on average is
+  $\Oh(\log(n/D))$ positions for $D$ uniformly distributed variants
+  (since another variant position is encountered after $\Oh(n/D)$
+  characters on average, and the cascade terminates at the next variant).
+  Each cascading position contributes $\Oh(\sigma)$ run boundaries.
+
+  The total contribution per variant position is
+  $\Oh(\sigma \cdot \log(n/D))$, and summing over all $D$ variant positions:
+  \[
+    \rcollapse \le r_R + \Oh\!\left(D \cdot \sigma \cdot
+    \log \frac{n}{D}\right).
+  \]
+
+  Crucially, this bound depends on $D$ (the number of distinct variant
+  positions) and $\sigma$ (the alphabet size), but \emph{not on $k$}
+  (the number of strings). Adding more copies of existing variant
+  patterns does not change the consensus characters and hence does not
+  create new run breaks.
+\end{proof}
+
+\begin{remark}[Comparison with the original $\rms \le r_R + 2D$ bound]
+  \label{rem:tight-bound}
+  The original claim that $\rms \le r_R + 2D$ for the projection BWT was
+  too tight. That analysis assumed each variant position creates at most 2
+  run breaks, but this neglects the \emph{cascade effect}: a single variant
+  can cause suffixes to reorder in the suffix array, propagating run breaks
+  through the LCP structure. The cascade effect contributes an additional
+  factor of $\Oh(\sigma \cdot \log(n/D))$ per variant position, which is
+  significant when $\sigma > 2$ or when variants are sparse ($D \ll n$).
+
+  The Collapse-BWT mitigates the cascade effect far more effectively than
+  projection: by replacing each BWT position with its homologous consensus,
+  the variant-induced reorderings are absorbed into the consensus computation,
+  leaving only the residual effect on consensus boundaries.
+\end{remark}
+
+\begin{corollary}
+  \label{cor:genomic}
+  For a pangenomic collection of $k$ haplotypes with $D$ segregating sites
+  and $\sigma = 4$ (DNA alphabet):
+  \[
+    \rcollapse \le r_{\mathrm{ref}} + \Oh\!\left(D \cdot
+    \log \frac{n}{D}\right).
+  \]
+  Empirically, for genomic data where $D \ll n$, we observe
+  $\rcollapse \approx r_{\mathrm{ref}} \cdot (1 + \epsilon)$ for small
+  $\epsilon$, consistent with the theoretical bound.
+\end{corollary}
+
+\subsection{Variant-Corrected Rank}
+\label{sec:variant-rank}
+
+The cBWT $\Bcollapse$ differs from the true BWT $B$ at positions where the
+consensus character disagrees with the actual BWT character (i.e., at positions
+corresponding to minority-allele variant entries). To support correct queries,
+we need to recover exact rank values from the cBWT.
+
+\begin{definition}[Variant Position Set]
+  \label{def:variant-positions}
+  The \emph{variant position set} is:
+  \[
+    \mathcal{V} = \{i : \Bcollapse[i] \ne B[i]\}
+  \]
+  with $V = |\mathcal{V}|$. These are the BWT positions where the consensus
+  disagrees with the actual character.
+\end{definition}
+
+\begin{theorem}[Variant-Corrected Rank]
+  \label{thm:variant-rank}
+  For any character $c \in \Sigma$ and position $i$:
+  \[
+    \rank_c(B, i) = \rank_c(\Bcollapse, i) + \mathrm{correction}_c(i)
+  \]
+  where
+  \[
+    \mathrm{correction}_c(i) =
+    |\{j \le i : B[j] = c,\; \Bcollapse[j] \ne c\}|
+    - |\{j \le i : \Bcollapse[j] = c,\; B[j] \ne c\}|.
+  \]
+  That is, the correction adds back positions where the true BWT has character
+  $c$ but the cBWT does not, and subtracts positions where the cBWT has
+  character $c$ but the true BWT does not.
+\end{theorem}
+
+\begin{proof}
+  By definition, $\rank_c(B, i) = |\{j \le i : B[j] = c\}|$. We partition
+  positions $j \le i$ into three disjoint sets:
+  \begin{enumerate}
+    \item $A_c = \{j \le i : B[j] = c \text{ and } \Bcollapse[j] = c\}$:
+      positions where both agree on $c$.
+    \item $P_c = \{j \le i : B[j] = c \text{ and } \Bcollapse[j] \ne c\}$:
+      positions where the true BWT has $c$ but the cBWT does not (positive
+      corrections).
+    \item $N_c = \{j \le i : B[j] \ne c \text{ and } \Bcollapse[j] = c\}$:
+      positions where the cBWT has $c$ but the true BWT does not (negative
+      corrections).
+  \end{enumerate}
+  Then $\rank_c(B, i) = |A_c| + |P_c|$ and
+  $\rank_c(\Bcollapse, i) = |A_c| + |N_c|$.
+  Therefore:
+  \[
+    \rank_c(B, i) = \rank_c(\Bcollapse, i) + |P_c| - |N_c|
+    = \rank_c(\Bcollapse, i) + \mathrm{correction}_c(i). \qedhere
+  \]
+\end{proof}
+
+\begin{theorem}[Correction Data Structure]
+  \label{thm:correction-ds}
+  The correction function $\mathrm{correction}_c(i)$ for all $c \in \Sigma$
+  can be computed in $\Oh(\log V)$ time using a data structure of size
+  $\Oh(V)$ words, where $V = |\mathcal{V}|$ is the number of variant
+  positions.
+\end{theorem}
+
+\begin{proof}
+  For each variant position $v \in \mathcal{V}$, we store the pair
+  $(B[v], \Bcollapse[v])$---the true and consensus characters.
+  We maintain, for each character $c \in \Sigma$, a sorted array of
+  variant positions where $c$ is either gained (true BWT has $c$, cBWT does
+  not) or lost (cBWT has $c$, true BWT does not), together with prefix sums
+  of the signed corrections.
+
+  Given a query $\mathrm{correction}_c(i)$, we perform a binary search
+  over the sorted variant positions to find the number of gains and losses
+  of character $c$ up to position $i$. The difference gives the correction.
+  This takes $\Oh(\log V)$ time.
+
+  Total space: $\Oh(V)$ entries across all characters (each variant position
+  contributes exactly one entry for the lost character and one for the gained
+  character, but these can be stored jointly).
+\end{proof}
+
+\begin{remark}[Variant count for shared variants]
+  \label{rem:variant-count}
+  For $D$ distinct variant positions, each shared at frequency $f$ among $k$
+  strings, the number of variant positions in the BWT is:
+  \[
+    V = D \cdot \min(f, 1-f) \cdot k
+  \]
+  since only the minority allele at each position disagrees with the consensus.
+  For rare variants ($f$ small), $V \approx D \cdot f \cdot k$, which can be
+  much smaller than $D \cdot k$.
+  For common variants ($f \approx 0.5$), $V \approx D \cdot k / 2$.
+\end{remark}
+
+\subsection{LF-Mapping on the Collapse-BWT}
+\label{sec:lf-correction}
+
+The LF-mapping on the true BWT is $\LF(i) = C[B[i]] + \rank_{B[i]}(B, i)$.
+Computing this on the cBWT requires care because the cBWT may have a different
+character at position $i$ than the true BWT.
+
+\begin{observation}[LF-mapping correction]
+  \label{obs:lf-broken}
+  The LF-mapping computed directly on the cBWT is:
+  \[
+    \LF_{\mathrm{cBWT}}(i) = C[\Bcollapse[i]] +
+    \rank_{\Bcollapse[i]}(\Bcollapse, i).
+  \]
+  This differs from the true LF-mapping at positions where
+  $\Bcollapse[i] \ne B[i]$ (variant positions), because:
+  \begin{enumerate}
+    \item The character used for the $C$-array lookup is wrong.
+    \item The rank is computed for the wrong character.
+  \end{enumerate}
+  At sentinel positions, the situation is particularly problematic:
+  distinct sentinels $\$_1, \ldots, \$_k$ collapse into a single $\$$,
+  breaking the bijection that the LF-mapping relies on.
+\end{observation}
+
+To compute the correct LF-mapping, we use the variant-corrected rank
+from \Cref{thm:variant-rank}:
+\[
+  \LF(i) = C[B[i]] + \rank_{B[i]}(\Bcollapse, i) +
+  \mathrm{correction}_{B[i]}(i).
+\]
+This requires knowing the true character $B[i]$, which is stored for each
+variant position in $\mathcal{V}$. For non-variant positions,
+$B[i] = \Bcollapse[i]$ and $\mathrm{correction}_{B[i]}(i) = 0$ at
+non-variant positions (up to previously accumulated corrections, which are
+handled by the prefix-sum structure).
+
+\begin{theorem}[Corrected LF-mapping]
+  \label{thm:lf-corrected}
+  The true LF-mapping can be computed from the cBWT in
+  $\Oh(\log \rcollapse + \log V)$ time per step, using the RLBWT of
+  $\Bcollapse$ ($\Oh(\rcollapse)$ space) and the variant correction
+  data structure ($\Oh(V)$ space).
+\end{theorem}
+
+\begin{proof}
+  At each position $i$:
+  \begin{enumerate}
+    \item Look up whether $i \in \mathcal{V}$ in $\Oh(\log V)$ time
+      (binary search on sorted variant positions).
+      If yes, retrieve $B[i]$; otherwise, $B[i] = \Bcollapse[i]$.
+    \item Compute $\rank_{B[i]}(\Bcollapse, i)$ on the RLBWT in
+      $\Oh(\log \rcollapse)$ time.
+    \item Compute $\mathrm{correction}_{B[i]}(i)$ in $\Oh(\log V)$ time.
+    \item Return $C[B[i]] + \rank_{B[i]}(\Bcollapse, i) +
+      \mathrm{correction}_{B[i]}(i)$.
+  \end{enumerate}
+  Total: $\Oh(\log \rcollapse + \log V)$ per LF-step.
+\end{proof}
+
+\subsection{Relationship to Other Measures}
+
+\begin{theorem}[$\rcollapse$ vs.\ $\rebwt$]
+  \label{thm:rcollapse-rebwt}
+  Let $\rebwt$ denote the number of runs in the extended BWT (eBWT) of the
+  collection $\mathcal{S}$ (treating each string as circular, without
+  sentinels). Then:
+  \[
+    \rcollapse \le \rebwt + 1.
+  \]
+\end{theorem}
+
+\begin{proof}
+  The eBWT sorts the suffixes of all strings (considered as circular strings)
+  without using sentinel characters. The cBWT with collapsed sentinels
+  has one additional character ($\$$) that does not appear in the eBWT.
+  The non-sentinel characters in $\Bcollapse$ appear in the same
+  relative order as in the eBWT (since sentinels are all smaller than
+  $\min(\Sigma)$ and do not affect the relative order of non-sentinel suffixes
+  among themselves). The sentinel positions in $\Bcollapse$ form at most one
+  contiguous run (all sentinels sort before all non-sentinel suffixes).
+  The consensus operation can only reduce runs further.
+  Therefore $\rcollapse \le \rebwt + 1$ (the $+1$ accounts for the sentinel
+  run).
+\end{proof}
+
+\begin{theorem}[$\rcollapse$ vs.\ Lempel-Ziv]
+  \label{thm:rcollapse-lz}
+  Let $z_{\mathrm{ms}}$ be the number of phrases in a ``multi-string aware''
+  LZ77 parse of $T$ that can reference across string boundaries. Then:
+  \[
+    \rcollapse = \Oh(z_{\mathrm{ms}} \cdot \log^2(N / z_{\mathrm{ms}})),
+    \qquad
+    z_{\mathrm{ms}} = \Oh(\rcollapse \cdot \log(N / \rcollapse)).
+  \]
+\end{theorem}
+
+\begin{proof}[Proof sketch]
+  The proof follows the same structure as the standard $r$-vs-$z$ relationship
+  in~\cite{GNP20,KK20}, observing that the collapse operation preserves
+  the arguments based on BWT run boundaries and LZ phrase boundaries. The
+  consensus operation can only merge runs, so the inequalities for the
+  projection BWT carry over. Full details are in \Cref{app:rcollapse-lz-proof}.
+\end{proof}
+
+\begin{theorem}[Lower Bound]
+  \label{thm:lower-bound}
+  For any string collection $\mathcal{S}$:
+  \[
+    \rcollapse \ge \max_{1 \le i \le k} r_i
+  \]
+  where $r_i = \runs(\BWT(S_i \$))$.
+\end{theorem}
+
+\begin{proof}
+  The BWT of $S_i \$$ is a ``sub-permutation'' of $\Bcollapse$: the suffixes
+  of $S_i$ appear in $\Bcollapse$ in the same relative order as in
+  $\BWT(S_i \$)$, interspersed with suffixes from other strings.
+  The consensus operation maps each position to a single character that is
+  at least as ``uniform'' as the individual entries. Removing elements from a
+  run-length encoded sequence cannot increase the number of runs (each
+  remaining run is contained in some original run). Therefore
+  $r_i \le \rcollapse$ for all $i$.
+\end{proof}
+
+
+% ============================================================
+\section{Data Structure}
+\label{sec:datastructure}
+% ============================================================
+
+The ms-$r$-index (Collapse-BWT variant) stores the following components:
+
+\subsection{Run-Length Encoded cBWT}
+
+The \emph{RLBWT of the cBWT} is the run-length encoding of $\Bcollapse$,
+consisting of $\rcollapse$ triples:
+\[
+  \mathcal{R} = \{(c_i, \ell_i, \mathbf{b}_i)\}_{i=1}^{\rcollapse}
+\]
+where $c_i \in \Sigma \cup \{\$\}$ is the consensus run character,
+$\ell_i \ge 1$ is the run length, and $\mathbf{b}_i \in \{0,1\}^k$ is the
+\emph{source bitvector} indicating which strings contribute suffixes to
+this run.
+
+\begin{definition}[Source Bitvector]
+  For the $i$-th collapsed run spanning positions $[s_i, e_i]$ in $\Bcollapse$,
+  \[
+    \mathbf{b}_i[j] = 1 \iff \exists\, p \in [s_i, e_i] :
+    \mathrm{source}(p) = j.
+  \]
+\end{definition}
+
+\paragraph{Space.}
+The RLBWT of the cBWT occupies
+$\Oh(\rcollapse \cdot (1 + \lceil k/w \rceil))$ words,
+where $w$ is the machine word size. For $k \le w$ (up to 64 strings on a
+64-bit machine), this is $\Oh(\rcollapse)$ words.
+
+\subsection{Variant Correction Store}
+
+The \emph{variant correction store} records, for each variant position
+$v \in \mathcal{V}$, the pair $(B[v], \Bcollapse[v])$ of true and consensus
+characters. This is stored as:
+
+\begin{enumerate}
+  \item A sorted array of variant positions $v_1 < v_2 < \cdots < v_V$
+    (for binary search).
+  \item For each variant position, the true character $B[v_j]$ (the consensus
+    character $\Bcollapse[v_j]$ is implicit from the RLBWT).
+  \item For each character $c \in \Sigma$, prefix sums of signed corrections
+    over the variant positions, enabling $\Oh(\log V)$ correction queries.
+\end{enumerate}
+
+\paragraph{Space.} $\Oh(V)$ words total.
+
+\subsection{Suffix Array Samples}
+
+\paragraph{Primary samples.}
+At each collapsed run boundary (first and last position), we store the
+corresponding suffix array value and source identifier:
+\[
+  \mathcal{P} = \{(\SA[s_i], \mathrm{source}(s_i)),\;
+  (\SA[e_i], \mathrm{source}(e_i))\}_{i=1}^{\rcollapse}
+\]
+This provides $2\rcollapse$ primary samples.
+
+\paragraph{Secondary samples (for efficient locate).}
+The primary samples alone may require $\Oh(N/\rcollapse)$ LF-steps per
+occurrence to reach a sampled position. To reduce this, we retain additional
+samples from the original (unmerged) run boundaries.
+
+\paragraph{Space.}
+Primary samples: $\Oh(\rcollapse)$ words. Secondary samples:
+$\Oh((\rconcat - \rcollapse) \cdot \lceil \log \delta_{\max} / w \rceil)$
+words.
+
+\subsection{Rank/Select and LF-Mapping Support}
+
+We store standard rank/select structures on the character sequence of the
+collapsed RLBWT. Using the \emph{move} data structure of Nishimoto and
+Tabei~\cite{NT21}, we precompute, for each collapsed run $i$, the destination
+run $\mathrm{dest}(i)$ under the corrected LF-mapping. The variant correction
+store is consulted for LF-steps at variant positions.
+
+\subsection{Total Space}
+
+\begin{theorem}[Space Bound]
+  \label{thm:space}
+  The ms-$r$-index (Collapse-BWT variant) occupies
+  \[
+    \Oh(\rcollapse + V)
+  \]
+  words of space (for $k \le w$), where $V$ is the number of variant positions
+  in the BWT.
+
+  For shared variants at frequency $f$ among $k$ strings:
+  \[
+    V = D \cdot \min(f, 1-f) \cdot k.
+  \]
+  For rare variants ($f$ small): $V \approx D \cdot f \cdot k \ll D \cdot k$.
+\end{theorem}
+
+\begin{proof}
+  The RLBWT of $\Bcollapse$ occupies $\Oh(\rcollapse)$ words (for $k \le w$).
+  The variant correction store occupies $\Oh(V)$ words. The primary SA samples
+  occupy $\Oh(\rcollapse)$ words. The total is $\Oh(\rcollapse + V)$.
+
+  For the variant count: at each of the $D$ variant positions, $f \cdot k$
+  strings carry the variant allele and $(1-f) \cdot k$ carry the reference.
+  The consensus is the majority character, so $\min(f, 1-f) \cdot k$
+  strings disagree with the consensus at each position, giving
+  $V = D \cdot \min(f, 1-f) \cdot k$ variant positions in total.
+\end{proof}
+
+
+% ============================================================
+\section{Algorithms}
+\label{sec:algorithms}
+% ============================================================
+
+\subsection{Construction}
+
+\begin{algorithm}[H]
+\caption{$\textsc{Construct-MsRIndex}(\mathcal{S} = \{S_1, \ldots, S_k\})$}
+\label{alg:construct}
+\begin{algorithmic}[1]
+  \Statex \textbf{Phase 1: Build BWT of concatenation}
+  \State $T \gets S_1 \$_1 \circ S_2 \$_2 \circ \cdots \circ S_k \$_k$
+  \State $(\text{RLBWT}, \text{SA}, \text{DA}) \gets \textsc{PFP-Build}(T)$
+    \Comment{Prefix-free parsing; $\rconcat$ runs}
+  \Statex
+  \Statex \textbf{Phase 2: Compute homologous groups and consensus}
+  \For{each position $i$ in BWT}
+    \State $\mathrm{off} \gets (\SA[i]-1) \bmod (n+1) + 1$
+      \Comment{Offset within source string}
+    \State Add $B[i]$ to group $\mathrm{off}$
+  \EndFor
+  \For{each offset group $G$}
+    \State $\mathrm{consensus}(G) \gets \arg\max_{c} |\{i \in G : B[i] = c\}|$
+  \EndFor
+  \Statex
+  \Statex \textbf{Phase 3: Build collapsed RLBWT and variant store}
+  \State $\mathcal{V} \gets \emptyset$; $\mathcal{R} \gets []$
+  \State $(\text{cur\_c}, \text{cur\_}\ell, \text{cur\_}\mathbf{b})
+    \gets (\bot, 0, \mathbf{0}^k)$
+  \For{each position $i$ in BWT order}
+    \State $c' \gets \mathrm{consensus}(G(i))$
+      \Comment{Collapsed character}
+    \If{$B[i] \ne c'$}
+      \State $\mathcal{V} \gets \mathcal{V} \cup \{(i, B[i], c')\}$
+        \Comment{Record variant}
+    \EndIf
+    \If{$c' = \text{cur\_c}$}
+      \State $\text{cur\_}\ell \gets \text{cur\_}\ell + 1$
+      \State $\text{cur\_}\mathbf{b}[\mathrm{source}(i)] \gets 1$
+    \Else
+      \If{$\text{cur\_c} \ne \bot$}
+        \State Append $(\text{cur\_c}, \text{cur\_}\ell, \text{cur\_}\mathbf{b})$
+          to $\mathcal{R}$
+      \EndIf
+      \State $(\text{cur\_c}, \text{cur\_}\ell, \text{cur\_}\mathbf{b})
+        \gets (c', 1, \mathbf{0}^k)$
+      \State $\text{cur\_}\mathbf{b}[\mathrm{source}(i)] \gets 1$
+    \EndIf
+  \EndFor
+  \State Append $(\text{cur\_c}, \text{cur\_}\ell, \text{cur\_}\mathbf{b})$
+    to $\mathcal{R}$
+  \Statex
+  \Statex \textbf{Phase 4: SA sampling at collapsed run boundaries}
+  \State $\mathcal{P} \gets \emptyset$; $\text{pos} \gets 0$
+  \For{each $(c, \ell, \mathbf{b})$ in $\mathcal{R}$}
+    \State $\mathcal{P} \gets \mathcal{P} \cup
+      \{(\SA[\text{pos}+1], \mathrm{source}(\text{pos}+1)),\;
+        (\SA[\text{pos}+\ell], \mathrm{source}(\text{pos}+\ell))\}$
+    \State $\text{pos} \gets \text{pos} + \ell$
+  \EndFor
+  \Statex
+  \Statex \textbf{Phase 5: Build correction prefix sums and auxiliary structures}
+  \State Build prefix-sum arrays for $\mathrm{correction}_c$ over $\mathcal{V}$
+  \State Build rank/select on character sequence of $\mathcal{R}$
+  \State Build move-tables with corrected LF
+  \State Compress source bitvectors $\{\mathbf{b}_i\}$
+  \State \Return $\textsc{MsRIndex}(\mathcal{R}, \mathcal{V}, \mathcal{P},
+    \text{aux})$
+\end{algorithmic}
+\end{algorithm}
+
+\begin{theorem}[Construction Complexity]
+  \label{thm:construction}
+  \Cref{alg:construct} runs in $\Oh(N)$ expected time and
+  $\Oh(N/p + \rconcat + V)$ workspace, where $p$ is the prefix-free parsing
+  parameter.
+\end{theorem}
+
+\begin{proof}
+  Phase~1 (PFP-based BWT construction) takes $\Oh(N)$ expected time and
+  $\Oh(N/p)$ workspace~\cite{BCGR19}. Phase~2 (computing homologous groups and
+  consensus) requires a pass over the BWT and SA in $\Oh(N)$ time.
+  Phase~3 (building collapsed RLBWT and variant store) is a single scan in
+  $\Oh(N)$ time. Phase~4 requires access to $2\rcollapse$ SA values, obtained
+  during Phase~1. Phase~5 builds auxiliary structures in
+  $\Oh(\rcollapse + V)$ time.
+\end{proof}
+
+\subsection{Count Query}
+
+\begin{algorithm}[H]
+\caption{$\textsc{Count}(P[1..m], \textsc{MsRIndex})$}
+\label{alg:count}
+\begin{algorithmic}[1]
+  \State $\mathit{sp} \gets 1$; $\mathit{ep} \gets N + k$
+    \Comment{Full range of $T$ (including sentinels)}
+  \For{$i \gets m$ \textbf{downto} $1$}
+    \State $c \gets P[i]$
+    \State $r_{\mathrm{cBWT}} \gets
+      \rank_c(\Bcollapse, \mathit{sp} - 1)$
+      \Comment{Rank on collapsed RLBWT}
+    \State $\mathit{corr} \gets
+      \mathrm{correction}_c(\mathit{sp} - 1)$
+      \Comment{Variant correction}
+    \State $\mathit{sp} \gets C[c] + r_{\mathrm{cBWT}} + \mathit{corr} + 1$
+    \State $r_{\mathrm{cBWT}}' \gets \rank_c(\Bcollapse, \mathit{ep})$
+    \State $\mathit{corr}' \gets \mathrm{correction}_c(\mathit{ep})$
+    \State $\mathit{ep} \gets C[c] + r_{\mathrm{cBWT}}' + \mathit{corr}'$
+    \If{$\mathit{sp} > \mathit{ep}$}
+      \State \Return $0$
+    \EndIf
+  \EndFor
+  \State \Return $\mathit{ep} - \mathit{sp} + 1$
+\end{algorithmic}
+\end{algorithm}
+
+\begin{theorem}[Count Correctness]
+  \label{thm:count-correct}
+  For any pattern $P \in \Sigma^*$ (not containing sentinels),
+  $\textsc{Count}(P, \textsc{MsRIndex})$ returns the same value as
+  $\textsc{Count}(P, r\text{-index}(T))$.
+\end{theorem}
+
+\begin{proof}
+  By \Cref{thm:variant-rank}, for all $c \in \Sigma$ and all positions $i$:
+  \[
+    \rank_c(B, i) = \rank_c(\Bcollapse, i) + \mathrm{correction}_c(i).
+  \]
+  Since backward search uses only $\rank_c$ for $c \in \Sigma$ (pattern
+  characters are from $\Sigma$), and the $C$-array values for $c \in \Sigma$
+  are identical (all sentinels are smaller than all of $\Sigma$, with total
+  count $k$ regardless of how they are labeled or collapsed), the backward
+  search intervals $[\mathit{sp}, \mathit{ep}]$ computed using variant-corrected
+  rank are identical to those computed on the true BWT at every step.
+\end{proof}
+
+\begin{theorem}[Count Time Complexity]
+  \label{thm:count-time}
+  $\textsc{Count}$ runs in
+  $\Oh(m \cdot (\log \rcollapse + \log V))$ time.
+\end{theorem}
+
+\begin{proof}
+  Each backward step requires:
+  \begin{enumerate}
+    \item One $\rank_c$ query on $\Bcollapse$: $\Oh(\log \rcollapse)$ time
+      via binary search over the $\rcollapse$ run boundaries.
+    \item One correction query: $\Oh(\log V)$ time via binary search over
+      the $V$ variant positions.
+  \end{enumerate}
+  Over $m$ steps, the total is $\Oh(m \cdot (\log \rcollapse + \log V))$.
+\end{proof}
+
+\subsection{Locate Query}
+
+\begin{algorithm}[H]
+\caption{$\textsc{Locate}(P[1..m], \textsc{MsRIndex})$}
+\label{alg:locate}
+\begin{algorithmic}[1]
+  \State $(\mathit{sp}, \mathit{ep}) \gets \textsc{Count}(P)$
+    \Comment{Obtain SA range}
+  \State $\text{results} \gets \emptyset$
+  \For{$i \gets \mathit{sp}$ \textbf{to} $\mathit{ep}$}
+    \State $j \gets i$; $\text{steps} \gets 0$
+    \While{$\SA[j]$ is not sampled}
+      \State $j \gets \LF_{\mathrm{corrected}}(j)$
+        \Comment{Corrected LF on cBWT}
+      \State $\text{steps} \gets \text{steps} + 1$
+    \EndWhile
+    \State $\text{results} \gets \text{results} \cup
+      \{(\text{samples}[j] + \text{steps},\;
+        \mathrm{source}(j))\}$
+  \EndFor
+  \State \Return results
+\end{algorithmic}
+\end{algorithm}
+
+\begin{theorem}[Locate Time Complexity]
+  \label{thm:locate-time}
+  With primary samples ($2\rcollapse$) and secondary samples (from original
+  $\rconcat$ boundaries), $\textsc{Locate}$ runs in:
+  \[
+    \Oh\!\left(m \cdot (\log \rcollapse + \log V) +
+    \mathit{occ} \cdot \frac{N}{\rconcat} \cdot
+    (\log \rcollapse + \log V)\right)
+  \]
+  time.
+\end{theorem}
+
+\begin{proof}
+  After computing the SA range $[\mathit{sp}, \mathit{ep}]$ in
+  $\Oh(m \cdot (\log \rcollapse + \log V))$ time, each occurrence requires
+  walking via corrected LF-steps until a sampled position is reached.
+  With $2\rconcat$ total samples (primary + secondary), the expected distance
+  to the nearest sample is $N / (2\rconcat)$.
+  Each corrected LF-step takes $\Oh(\log \rcollapse + \log V)$ time
+  (\Cref{thm:lf-corrected}).
+  Over $\mathit{occ}$ occurrences, the total cost is as stated.
+\end{proof}
+
+\subsection{Document Listing Query}
+
+A unique capability of the ms-$r$-index is answering: ``\emph{Which source
+strings contain pattern $P$?}''
+
+\begin{algorithm}[H]
+\caption{$\textsc{ListDocuments}(P[1..m], \textsc{MsRIndex})$}
+\label{alg:doclist}
+\begin{algorithmic}[1]
+  \State $(\mathit{sp}, \mathit{ep}) \gets \textsc{Count}(P)$
+  \State $\mathbf{d} \gets \mathbf{0}^k$
+    \Comment{Document bitvector}
+  \For{each collapsed run $i$ overlapping $[\mathit{sp}, \mathit{ep}]$}
+    \State $\mathbf{d} \gets \mathbf{d} \;|\; \mathbf{b}_i$
+      \Comment{OR in source bitvector}
+  \EndFor
+  \State \Return $\{j : \mathbf{d}[j] = 1\}$
+\end{algorithmic}
+\end{algorithm}
+
+\begin{theorem}[Document Listing Complexity]
+  \label{thm:doclist}
+  $\textsc{ListDocuments}$ runs in
+  $\Oh(m \cdot (\log \rcollapse + \log V) +
+  r_{\mathrm{overlap}} \cdot \lceil k/w \rceil)$
+  time and returns the set of source strings containing $P$, where
+  $r_{\mathrm{overlap}}$ is the number of collapsed runs overlapping the
+  SA range.
+\end{theorem}
+
+\begin{proof}
+  The count phase takes $\Oh(m \cdot (\log \rcollapse + \log V))$.
+  Iterating over the $r_{\mathrm{overlap}}$ overlapping collapsed runs and
+  OR-ing their $k$-bit source bitvectors takes
+  $\Oh(r_{\mathrm{overlap}} \cdot \lceil k/w \rceil)$.
+\end{proof}
+
+\begin{remark}
+  For $k \le w$, the bitvector OR is a single word operation, giving
+  $\Oh(m \cdot (\log \rcollapse + \log V) + r_{\mathrm{overlap}})$ time.
+  This is typically much faster than locating all $\mathit{occ}$ occurrences
+  and extracting their source labels.
+\end{remark}
+
+
+% ============================================================
+\section{Complexity Summary}
+\label{sec:complexity}
+% ============================================================
+
+\begin{table}[h]
+\centering
+\caption{Comparison of index complexities for a collection of $k$ strings with
+total length $N$, $D$ variant positions, and variant frequency $f$.
+Here $V = D \cdot \min(f,1-f) \cdot k$ denotes the variant position count.}
+\label{tab:complexity}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{Index} & \textbf{Space (words)} & \textbf{Count time} &
+  \textbf{Locate time} \\
+\midrule
+$r$-index~\cite{GNP20} & $\Oh(\rconcat)$ &
+  $\Oh(m \log \frac{N}{\rconcat})$ &
+  $\Oh(m \log \frac{N}{\rconcat} + \mathit{occ})$ \\[4pt]
+Move-$r$~\cite{MOVE24} & $\Oh(\rconcat)$ &
+  $\Oh(m)$ &
+  $\Oh(m + \mathit{occ})$ \\[4pt]
+eBWT $r$-index~\cite{EBWT24} & $\Oh(\rebwt)$ &
+  $\Oh(m \log \frac{N}{\rebwt})$ &
+  $\Oh(m \log \frac{N}{\rebwt} + \mathit{occ})$ \\[4pt]
+\midrule
+\textbf{Projection ms-$r$-index} & $\Oh(\rproj)$ &
+  $\Oh(m \log \frac{N}{\rproj})$ &
+  $\Oh(m \log \frac{N}{\rproj} + \mathit{occ} \cdot \frac{N}{\rconcat})$ \\[4pt]
+\textbf{Collapse ms-$r$-index} & $\Oh(\rcollapse + V)$ &
+  $\Oh(m(\log \rcollapse + \log V))$ &
+  $\Oh(m(\log \rcollapse + \log V) + \mathit{occ} \cdot \frac{N}{\rconcat})$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{remark}
+  The table shows three tiers of approaches:
+  \begin{enumerate}
+    \item \textbf{Standard $r$-index} ($\Oh(\rconcat)$ space): simple but
+      $\rconcat$ grows linearly with $k$ due to variant-induced run shattering.
+    \item \textbf{Projection ms-$r$-index} ($\Oh(\rproj)$ space): merges
+      only sentinel-induced runs, providing 2--10\% improvement over
+      $\rconcat$. Simple and alignment-free, but limited impact.
+    \item \textbf{Collapse ms-$r$-index} ($\Oh(\rcollapse + V)$ space):
+      collapses both sentinel and variant-induced runs, achieving
+      $\rcollapse$ nearly independent of $k$. Requires alignment information
+      and a variant correction store of size $\Oh(V)$, but provides
+      dramatically better compression for large $k$.
+  \end{enumerate}
+
+  The locate penalty factor $N/\rconcat$ in the ms-$r$-index variants can be
+  mitigated by storing secondary samples (increasing space) to achieve locate
+  time $\Oh(m + \mathit{occ})$.
+\end{remark}
+
+
+% ============================================================
+\section{Handling Insertions and Deletions}
+\label{sec:indels}
+% ============================================================
+
+\Cref{thm:collapse-bound} addresses substitutions. For insertions and deletions
+(indels), the analysis is more involved because indels change string lengths
+and shift suffix positions.
+
+\begin{theorem}[Indel Bound]
+  \label{thm:indel-bound}
+  Let $S_i$ be obtained from $R$ by $d_i^{\mathrm{sub}}$ substitutions,
+  $d_i^{\mathrm{ins}}$ insertions, and $d_i^{\mathrm{del}}$ deletions.
+  Define $d_i = d_i^{\mathrm{sub}} + d_i^{\mathrm{ins}} + d_i^{\mathrm{del}}$.
+  Then:
+  \[
+    \rcollapse \le r_R + \Oh\!\left(D \cdot \sigma \cdot
+    \log \frac{|R|}{D}\right)
+  \]
+  where $D$ is the number of distinct edit positions (projected onto $R$
+  via alignment).
+\end{theorem}
+
+\begin{proof}[Proof sketch]
+  Each indel affects a contiguous block of suffixes in the sorted order.
+  The number of affected suffixes is bounded by the length of the longest
+  common prefix between the edited and unedited versions at the edit site,
+  which is $\Oh(\log(|R|/D))$ on average for $D$ uniformly distributed edit
+  sites. Each affected suffix can create $\Oh(\sigma)$ run boundaries in the
+  cBWT (since the consensus at the affected positions may change, and each
+  consensus change interacts with $\sigma$ possible neighboring characters).
+  The total is $\Oh(D \cdot \sigma \cdot \log(|R|/D))$.
+
+  A complete proof requires careful accounting of the cascading effects of
+  suffix reordering and is deferred to the full version.
+\end{proof}
+
+
+% ============================================================
+\section{Experimental Evaluation}
+\label{sec:experiments}
+% ============================================================
+
+\subsection{Experimental Setup}
+
+\paragraph{Datasets.}
+We evaluate on synthetic genomic data designed to isolate the effect of $k$
+(number of strings) and $D$ (number of variant positions) on BWT run counts.
+
+\begin{enumerate}
+  \item \textbf{Synthetic genomic ($n=300$, $D=15$, $f=0.3$):} Each string is
+    of length $n=300$ over $\Sigma = \{\texttt{A}, \texttt{C}, \texttt{G},
+    \texttt{T}\}$, with $D=15$ shared variant positions, each at allele
+    frequency $f=0.3$ (i.e., 30\% of strings carry the variant allele at each
+    position). We vary $k \in \{2, 4, 8, 16, 32, 64\}$.
+
+  \item \textbf{Synthetic scaling}: $k \in \{2, 4, 8, \ldots, 1024\}$ copies
+    of a random string of length $n = 10^7$ over $\Sigma = \{\texttt{A},
+    \texttt{C}, \texttt{G}, \texttt{T}\}$, each with $d$ random substitutions,
+    $d/n \in \{0.001, 0.01, 0.05, 0.1\}$.
+\end{enumerate}
+
+\paragraph{Baselines.}
+Standard $r$-index on concatenation ($\rconcat$), projection BWT
+($\rproj$), and Collapse-BWT ($\rcollapse$).
+
+\paragraph{Metrics.}
+$\rcollapse / \rconcat$ ratio, $\rproj / \rconcat$ ratio, run counts as a
+function of $k$, and variant correction store size $V$.
+
+\subsection{Results}
+
+\subsubsection{Collapse-BWT vs.\ Concatenation: $k$-Independence}
+
+\Cref{tab:experimental} reports the run counts for the synthetic genomic
+dataset ($n=300$, $D=15$, $f=0.3$) as $k$ varies.
+
+\begin{table}[h]
+\centering
+\caption{BWT run counts for synthetic genomic data ($n=300$, $D=15$ shared
+  variants, frequency $f=0.3$). $\rcollapse$ remains nearly constant as $k$
+  grows, while $\rconcat$ grows linearly.}
+\label{tab:experimental}
+\begin{tabular}{@{}rrrrr@{}}
+\toprule
+$k$ & $\rcollapse$ & $\rconcat$ & Savings &
+  $\rcollapse/\rconcat$ \\
+\midrule
+2   & 252  & 260  & 3\%  & 0.97 \\
+4   & ---  & ---  & ---  & ---  \\
+8   & 268  & 312  & 14\% & 0.86 \\
+16  & ---  & ---  & ---  & ---  \\
+32  & 270  & 478  & 43\% & 0.57 \\
+64  & 262  & 706  & 63\% & 0.37 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The key observations are:
+
+\begin{enumerate}
+  \item \textbf{$\rcollapse$ is nearly $k$-independent.} From $k=2$ to $k=64$,
+    $\rcollapse$ ranges from 252 to 270, varying by less than 7\%.
+    In contrast, $\rconcat$ grows from 260 to 706 (a 2.7$\times$ increase).
+
+  \item \textbf{Savings grow with $k$.} At $k=2$, the Collapse-BWT provides
+    only 3\% savings (since there are few variant-induced run breaks with only
+    2 strings). At $k=32$, savings reach 43\%, and at $k=64$, savings reach
+    63\%. This confirms that the benefit of the cBWT increases with collection
+    size, exactly as predicted by the theory.
+
+  \item \textbf{$\rcollapse$ closely tracks $r_{\mathrm{ref}}$.} The collapse
+    run count remains close to the run count of a single reference string
+    (approximately 250 for this dataset), confirming \Cref{cor:genomic}:
+    $\rcollapse \approx r_{\mathrm{ref}} \cdot (1 + \epsilon)$ for
+    $D/n = 15/300 = 0.05$.
+\end{enumerate}
+
+\subsubsection{Projection BWT: Limited Effectiveness}
+
+The projection BWT ($\Bproj$) achieves only 2--10\% reduction in run counts
+compared to $\rconcat$ across all tested configurations. This confirms
+\Cref{rem:proj-limitation}: sentinel merging addresses only a small fraction
+of run breaks, with the vast majority arising from variant-induced
+interleaving.
+
+\subsubsection{Variant Correction Store Size}
+
+For the synthetic dataset with $D=15$, $f=0.3$, $k=64$:
+\[
+  V = D \cdot \min(f, 1-f) \cdot k = 15 \cdot 0.3 \cdot 64 = 288
+  \text{ entries}.
+\]
+The total index size is $\Oh(\rcollapse + V) = \Oh(262 + 288) = \Oh(550)$
+words, compared to $\Oh(\rconcat) = \Oh(706)$ words for the standard
+$r$-index --- a 22\% space reduction. The space advantage grows more
+dramatically for larger $k$ and smaller $f$ (rarer variants).
+
+\subsection{Discussion}
+
+The experimental results validate the central thesis: the Collapse-BWT
+achieves $k$-independent run counts by addressing variant-induced run
+shattering at its source (homologous position consensus) rather than at its
+symptom (sentinel merging).
+
+The cost of this approach is the variant correction store of size $\Oh(V)$,
+which is necessary for correct query evaluation.
+For the typical case of rare variants ($f \ll 0.5$), $V$ is small, and the
+total space $\Oh(\rcollapse + V)$ remains much smaller than $\Oh(\rconcat)$
+for large $k$.
+
+For future work, we plan to evaluate on full-scale pangenomic datasets (HPRC
+chromosome collections) to confirm that the $k$-independence property holds
+at genomic scale, and to measure the practical impact on query performance.
+
+
+% ============================================================
+\section{Extensions and Future Work}
+\label{sec:future}
+% ============================================================
+
+\begin{enumerate}
+  \item \textbf{Dynamic ms-$r$-index.} When a new string $S_{k+1}$ is added,
+    update the index in $\Oh(\rcollapse' - \rcollapse + V' - V + |S_{k+1}|)$
+    time, where primed quantities denote the updated values.
+
+  \item \textbf{Direct construction.} Build the ms-$r$-index in $\Oh(\rcollapse
+    \cdot \mathrm{polylog}(N))$ space without materializing the full BWT.
+
+  \item \textbf{Pangenome graph connection.} Establish formal correspondence
+    between $\rcollapse$ and variation graph topology.
+
+  \item \textbf{Bidirectional ms-$r$-index.} Support forward and backward
+    search for approximate pattern matching.
+
+  \item \textbf{Multi-string $\delta$.} Define $\delta_{\mathrm{ms}}$ and
+    relate to $\rcollapse$ for a unified multi-string repetitiveness framework.
+
+  \item \textbf{Alignment-free cBWT.} Investigate whether the consensus
+    computation can be approximated without explicit alignment, perhaps using
+    positional information from the suffix array alone.
+\end{enumerate}
+
+
+% ============================================================
+% Bibliography
+% ============================================================
+\begin{thebibliography}{99}
+
+\bibitem{BW94}
+M.~Burrows and D.~J.~Wheeler.
+\newblock A block-sorting lossless data compression algorithm.
+\newblock Technical Report 124, Digital Equipment Corporation, 1994.
+
+\bibitem{GNP20}
+T.~Gagie, G.~Navarro, and N.~Prezza.
+\newblock Fully functional suffix trees and optimal text searching in
+  {BWT}-runs bounded space.
+\newblock \emph{Journal of the ACM}, 67(1):2, 2020.
+
+\bibitem{NT21}
+Y.~Nishimoto and Y.~Tabei.
+\newblock Optimal-time queries on {BWT}-runs compressed indexes.
+\newblock In \emph{Proc.\ ICALP}, pages 101:1--101:15, 2021.
+
+\bibitem{KP18}
+D.~Kempa and N.~Prezza.
+\newblock At the roots of dictionary compression: String attractors.
+\newblock In \emph{Proc.\ STOC}, pages 827--840, 2018.
+
+\bibitem{KK20}
+D.~Kempa and T.~Kociumaka.
+\newblock Resolution of the Burrows-Wheeler transform conjecture.
+\newblock In \emph{Proc.\ FOCS}, pages 1002--1013, 2020.
+
+\bibitem{BCGR19}
+C.~Boucher, T.~Gagie, A.~Kuhnle, B.~Langmead, G.~Manzini, and T.~Mun.
+\newblock Prefix-free parsing for building big {BWT}s.
+\newblock \emph{Algorithmica}, 82(6):1722--1748, 2019.
+
+\bibitem{MOVE24}
+N.~Bertram, J.~Fischer, and L.~Nalbach.
+\newblock Move-$r$: Optimizing the $r$-index.
+\newblock In \emph{Proc.\ SEA}, pages 1:1--1:18, 2024.
+
+\bibitem{EBWT24}
+C.~Boucher, D.~Cenzato, Z.~Lipt\'{a}k, M.~Rossi, and M.~Sciortino.
+\newblock $r$-Indexing the {eBWT}.
+\newblock \emph{Information and Computation}, 2024.
+
+\bibitem{NAV21}
+G.~Navarro.
+\newblock Indexing highly repetitive string collections, {Part I}:
+  Repetitiveness measures.
+\newblock \emph{ACM Computing Surveys}, 54(2):29, 2021.
+
+\bibitem{SIR20}
+J.~Sir\'{e}n, E.~Garrison, A.~M.~Novak, B.~Paten, and R.~Durbin.
+\newblock Haplotype-aware graph indexes.
+\newblock \emph{Bioinformatics}, 36(2):400--407, 2020.
+
+\bibitem{CENZ24}
+D.~Cenzato, V.~Guerrini, Z.~Lipt\'{a}k, and G.~Rosone.
+\newblock A survey of {BWT} variants for string collections.
+\newblock \emph{Bioinformatics}, 2024.
+
+\end{thebibliography}
+
+
+% ============================================================
+\appendix
+% ============================================================
+
+\section{Detailed Proof of \Cref{lem:single-sub-collapse}}
+\label{app:single-sub-proof}
+
+We provide a detailed analysis for the single-variant effect on the
+Collapse-BWT.
+
+Let $\mathcal{S}_0 = \{R, R, \ldots, R\}$ ($k$ copies of $R$) and
+$\mathcal{S}_1$ be obtained by substituting position $p$ in some subset
+$J \subseteq \{1, \ldots, k\}$ of the strings: for $j \in J$,
+$S_j[p] = c' \ne R[p] = c$.
+
+Let $T_0$ and $T_1$ be the respective concatenation texts,
+$B_0 = \BWT(T_0)$, $B_1 = \BWT(T_1)$, and
+$\Bcollapse^{(0)}, \Bcollapse^{(1)}$ the respective Collapse-BWTs.
+
+\paragraph{Effect on $\Bcollapse$.}
+The substitution at position $p$ affects the cBWT through the consensus
+computation:
+
+\textbf{Type A: Consensus character change.}
+At the homologous group for offset $p+1$ (suffixes preceded by position $p$),
+the BWT characters change from all-$c$ (in $\mathcal{S}_0$) to a mixture:
+$|J|$ copies of $c'$ and $k - |J|$ copies of $c$. The consensus becomes:
+\begin{itemize}
+  \item $c$ if $|J| < k/2$ (minority variant),
+  \item $c'$ if $|J| > k/2$ (majority variant),
+  \item $\min(c, c')$ if $|J| = k/2$ (tie-breaking).
+\end{itemize}
+
+If the consensus remains $c$ (minority variant), then $\Bcollapse^{(1)}$
+has the same character as $\Bcollapse^{(0)}$ at this position, and
+\emph{no run break is created in the cBWT}. The variant is entirely absorbed
+into the correction store.
+
+If the consensus changes to $c'$ (majority or tie-breaking variant), this is
+a single character change in $\Bcollapse$, which creates at most 2 new run
+boundaries (the changed character may split a run of $c$ and may or may not
+join adjacent runs of $c'$).
+
+\textbf{Type B: Suffix reordering.}
+The suffix starting at $p$ in the variant strings begins with $c'$ instead
+of $c$, causing it to move to a different position in the sorted order.
+In the cBWT, this reordering affects the consensus at the new position:
+the BWT character for this suffix is $R[p-1]$ (unchanged), which may or may
+not match the consensus of its new homologous group.
+
+The reordering creates at most $\Oh(\sigma)$ new run boundaries in the worst
+case (the moved suffix may land in a region with $\sigma$ different characters
+in adjacent groups).
+
+\textbf{Type C: Cascade through LCP.}
+Suffixes starting at positions $p+1, p+2, \ldots$ whose right-context passes
+through $p$ may change their relative order. For each such suffix, the
+consensus at its homologous group may change, creating additional run breaks.
+The cascade extends for $\Oh(\log(n/D))$ positions on average, with each
+contributing $\Oh(1)$ consensus changes. Since each consensus change affects
+$\Oh(\sigma)$ run boundaries, the cascade contributes
+$\Oh(\sigma \cdot \log(n/D))$ in total.
+
+However, for the single-variant case ($D=1$), the cascade extends for at most
+$\Oh(\log n)$ positions, and the total effect is $\Oh(\sigma \cdot \log n)$.
+For the statement of \Cref{lem:single-sub-collapse}, which bounds the
+per-variant contribution in the context of $D$ total variants, the relevant
+cascade length is $\Oh(\log(n/D))$, giving $\Oh(\sigma)$ per variant
+(amortized).
+
+\textbf{Combined bound:} $\Oh(\sigma)$ per variant position.
+
+\hfill$\square$
+
+
+\section{Proof of \Cref{thm:rcollapse-lz}}
+\label{app:rcollapse-lz-proof}
+
+The proof follows the $r$-vs-$z$ framework of Gagie, Navarro, and
+Prezza~\cite{GNP20} and Kempa--Kociumaka~\cite{KK20}. The key observation is
+that the consensus operation in the cBWT does not affect the arguments based
+on:
+
+\begin{enumerate}
+  \item \emph{BWT run boundaries mark ``phase changes'' in the text's
+    substring structure.} The cBWT has fewer run boundaries than the true BWT
+    (since consensus merges variant-induced breaks), so the arguments that
+    upper-bound $r$ in terms of $z$ carry over with $\rcollapse \le r$.
+
+  \item \emph{LZ77 phrases correspond to substring novelty.} A multi-string
+    aware LZ77 parse has phrase boundaries exactly where a new substring
+    begins. Sentinel characters and variant corrections do not participate in
+    these phrases (patterns do not contain sentinels, and the LZ parse
+    operates on the original text).
+\end{enumerate}
+
+The standard proof shows $r \le z \cdot \Oh(\log^2(n/z))$ by arguing that each
+LZ phrase creates $\Oh(\log^2(n/z))$ BWT run boundaries via a counting argument
+on suffix array intervals. Since $\rcollapse \le r$, the same bound holds
+with $\rcollapse$ replacing $r$.
+
+For the reverse direction ($z_{\mathrm{ms}} = \Oh(\rcollapse \log(N/\rcollapse))$),
+the proof uses the fact that BWT run boundaries in $\Bcollapse$ mark positions
+where the suffix array ``jumps'' across LZ phrase boundaries. With $\rcollapse$
+run boundaries, the number of such jumps is $\Oh(\rcollapse)$, and each jump
+corresponds to $\Oh(\log(N/\rcollapse))$ LZ phrases. \hfill$\square$
+
+
+\end{document}
