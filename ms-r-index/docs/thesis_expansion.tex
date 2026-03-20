@@ -1,0 +1,1080 @@
+%!TEX program = xelatex
+% ============================================================
+% 碩士論文擴展草稿：Multi-String r-Index
+% 本文件為論文架構重組、文獻回顧、真實實驗設計、
+% 以及實務瓶頸討論之完整擴展內容。
+% ============================================================
+
+\documentclass[12pt,a4paper]{report}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{xeCJK}
+\setCJKmainfont{Noto Sans CJK TC}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{graphicx}
+\usepackage{hyperref}
+\usepackage{cleveref}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{geometry}
+\geometry{margin=2.5cm}
+
+\newtheorem{theorem}{Theorem}[chapter]
+\newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{definition}[theorem]{Definition}
+\theoremstyle{remark}
+\newtheorem{remark}[theorem]{Remark}
+
+\newcommand{\BWT}{\mathrm{BWT}}
+\newcommand{\SA}{\mathrm{SA}}
+\newcommand{\LF}{\mathrm{LF}}
+\newcommand{\rank}{\mathrm{rank}}
+\newcommand{\runs}{\mathrm{runs}}
+\newcommand{\rconcat}{r_{\mathrm{concat}}}
+\newcommand{\rcollapse}{r_{\mathrm{collapse}}}
+\newcommand{\rebwt}{r_{\mathrm{ebwt}}}
+\newcommand{\Bcollapse}{B_{\mathrm{cBWT}}}
+\newcommand{\Bproj}{B_{\mathrm{proj}}}
+\newcommand{\Oh}{\mathcal{O}}
+
+\title{\textbf{基於 Variant-Corrected Collapse-BWT 之\\多重字串 r-Index 壓縮索引研究}}
+\author{碩士論文草稿}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+% ============================================================
+% 第一部分：完整碩士論文目錄規劃
+% ============================================================
+
+\chapter*{論文架構規劃}
+\addcontentsline{toc}{chapter}{論文架構規劃}
+
+以下為符合台灣頂尖大學資訊工程碩士論文標準之完整章節目錄規劃。
+本論文採用「研究型碩士論文」格式，涵蓋問題動機、理論基礎、
+方法設計、實驗驗證、以及學術貢獻之完整論述。
+
+\bigskip
+
+\noindent\textbf{碩士論文完整目錄}
+
+\begin{quote}
+\begin{description}
+  \item[中文摘要]
+  \item[英文摘要 (Abstract)]
+  \item[誌謝]
+  \item[目錄]
+  \item[圖目錄]
+  \item[表目錄]
+  \item[符號對照表]
+
+  \bigskip
+  \item[第一章 \quad 緒論 (Introduction)] \mbox{}
+    \begin{description}
+      \item[1.1] 研究背景與動機 (Background and Motivation)
+      \item[1.2] 問題定義 (Problem Statement)
+      \item[1.3] 研究目標與貢獻 (Objectives and Contributions)
+      \item[1.4] 論文架構 (Thesis Organization)
+    \end{description}
+
+  \item[第二章 \quad 相關研究 (Related Work)] \mbox{}
+    \begin{description}
+      \item[2.1] 壓縮全文索引基礎 (Compressed Full-Text Indexing)
+        \begin{description}
+          \item[2.1.1] Burrows-Wheeler Transform 與 Suffix Array
+          \item[2.1.2] FM-Index 與 Backward Search
+          \item[2.1.3] 字串重複性度量指標 ($r$, $z$, $g$, $\gamma$, $\delta$)
+        \end{description}
+      \item[2.2] r-Index 系列研究 (The r-Index Family)
+        \begin{description}
+          \item[2.2.1] 標準 r-Index (Gagie, Navarro, Prezza 2020)
+          \item[2.2.2] Move-r：最佳化 LF-Mapping (Bertram et al.\ 2024)
+          \item[2.2.3] Optimal-Time Queries (Nishimoto \& Tabei 2021)
+        \end{description}
+      \item[2.3] 字串集合之 BWT 索引 (BWT Indexing for String Collections)
+        \begin{description}
+          \item[2.3.1] Extended BWT (eBWT)
+          \item[2.3.2] 基於 eBWT 的 r-Index (Boucher et al.\ 2024)
+          \item[2.3.3] BWT 變體總覽 (Cenzato et al.\ 2024)
+        \end{description}
+      \item[2.4] 泛基因體索引 (Pangenome Indexing)
+        \begin{description}
+          \item[2.4.1] GBWT：Graph BWT (Sir\'{e}n et al.\ 2020)
+          \item[2.4.2] Prefix-Free Parsing (Boucher et al.\ 2019)
+          \item[2.4.3] 泛基因體參考標準：HPRC 與 1000 Genomes Project
+        \end{description}
+      \item[2.5] 現有方法之限制與本研究定位 (Limitations and Our Position)
+    \end{description}
+
+  \item[第三章 \quad 理論基礎與定義 (Preliminaries)] \mbox{}
+    \begin{description}
+      \item[3.1] 基本符號與定義
+      \item[3.2] BWT, Suffix Array, LF-Mapping
+      \item[3.3] Run-Length Encoding 與 RLBWT
+      \item[3.4] 標準 r-Index 之結構與查詢
+      \item[3.5] 字串集合之串接表示法 (Concatenation with Sentinels)
+    \end{description}
+
+  \item[第四章 \quad 方法論 (Methodology)] \mbox{}
+    \begin{description}
+      \item[4.1] Projection BWT 與其限制
+        \begin{description}
+          \item[4.1.1] 定義與性質
+          \item[4.1.2] Run Break 分析：Sentinel 與 Variant 之貢獻
+          \item[4.1.3] 為何 Projection 不足以解決問題
+        \end{description}
+      \item[4.2] Collapse-BWT (cBWT)
+        \begin{description}
+          \item[4.2.1] Homologous Position Groups 之定義
+          \item[4.2.2] Consensus Character 運算
+          \item[4.2.3] $\rcollapse$ 之定義與性質
+          \item[4.2.4] $k$-Independence 定理與證明
+        \end{description}
+      \item[4.3] Variant-Corrected Rank 機制
+        \begin{description}
+          \item[4.3.1] Variant Position Set 定義
+          \item[4.3.2] Correction 公式之推導與證明
+          \item[4.3.3] Correction Data Structure：Prefix-Sum 架構
+          \item[4.3.4] Corrected LF-Mapping
+        \end{description}
+      \item[4.4] ms-r-Index 資料結構
+        \begin{description}
+          \item[4.4.1] Collapsed RLBWT
+          \item[4.4.2] Variant Correction Store
+          \item[4.4.3] Source Bitvectors
+          \item[4.4.4] SA Samples (Primary \& Secondary)
+          \item[4.4.5] 總空間分析
+        \end{description}
+      \item[4.5] 演算法設計
+        \begin{description}
+          \item[4.5.1] Construction Algorithm
+          \item[4.5.2] Count Query (Backward Search with Corrected Rank)
+          \item[4.5.3] Locate Query (Corrected LF-Walk)
+          \item[4.5.4] Document Listing Query
+        \end{description}
+      \item[4.6] 複雜度分析總結
+      \item[4.7] 與既有方法之理論比較
+        \begin{description}
+          \item[4.7.1] 與 eBWT 之關係
+          \item[4.7.2] 與 LZ77 之關係
+          \item[4.7.3] Lower Bound 分析
+        \end{description}
+    \end{description}
+
+  \item[第五章 \quad 實作 (Implementation)] \mbox{}
+    \begin{description}
+      \item[5.1] 系統架構概述
+      \item[5.2] Python 原型實作（v1--v3 演進歷程）
+      \item[5.3] C++ 實作
+        \begin{description}
+          \item[5.3.1] Header-Only Library 設計
+          \item[5.3.2] VariantCorrectionStore 實作細節
+          \item[5.3.3] MergedRLBWT 與 Rank 查詢
+          \item[5.3.4] SA Sampling 策略
+        \end{description}
+      \item[5.4] 正確性驗證
+    \end{description}
+
+  \item[第六章 \quad 實驗結果 (Experimental Results)] \mbox{}
+    \begin{description}
+      \item[6.1] 實驗設計與環境
+      \item[6.2] 合成資料實驗
+        \begin{description}
+          \item[6.2.1] E1：$k$-Independence 驗證
+          \item[6.2.2] E2：Mutation Density 影響
+          \item[6.2.3] E3：Variant Frequency 影響
+          \item[6.2.4] E4：字串長度 Scaling
+          \item[6.2.5] E5：查詢時間量測
+          \item[6.2.6] E6：空間組成分析
+        \end{description}
+      \item[6.3] 真實基因體實驗
+        \begin{description}
+          \item[6.3.1] 資料集說明（HPRC、E.\ coli、SARS-CoV-2）
+          \item[6.3.2] 建構效能：Construction Time 與 Peak Memory
+          \item[6.3.3] Run Count 比較
+          \item[6.3.4] 索引大小與查詢效能
+        \end{description}
+      \item[6.4] 與既有方法之實驗比較 (Baselines)
+    \end{description}
+
+  \item[第七章 \quad 討論 (Discussion)] \mbox{}
+    \begin{description}
+      \item[7.1] 實驗結果之分析與詮釋
+      \item[7.2] 實務瓶頸分析
+        \begin{description}
+          \item[7.2.1] SA Samples 之空間瓶頸
+          \item[7.2.2] Source Bitvector 在 $k > 64$ 時之效能影響
+        \end{description}
+      \item[7.3] 優化方向
+      \item[7.4] 本研究之限制
+    \end{description}
+
+  \item[第八章 \quad 結論與未來工作 (Conclusion and Future Work)] \mbox{}
+    \begin{description}
+      \item[8.1] 研究貢獻總結
+      \item[8.2] 未來研究方向
+    \end{description}
+
+  \item[參考文獻]
+  \item[附錄 A：定理之完整證明]
+  \item[附錄 B：實驗補充數據]
+  \item[附錄 C：原始碼清單]
+\end{description}
+\end{quote}
+
+\bigskip
+
+\noindent\textbf{架構設計說明。}
+本目錄之設計遵循以下原則：
+\begin{enumerate}
+  \item 第二章（相關研究）獨立於第三章（理論基礎），前者著重於「學術脈絡與定位」，
+    後者著重於「本研究所需之技術前置知識」。此為台灣資工碩士論文之標準做法，
+    避免將文獻回顧與技術定義混為一談。
+  \item 第四章（方法論）為論文核心，涵蓋從 Projection BWT 到 Collapse-BWT
+    再到 Variant-Corrected Rank 的完整方法演進，並包含所有定理與證明。
+    此章節結構清楚展現研究之思考歷程與技術深度。
+  \item 第五章（實作）與第六章（實驗結果）分離，前者描述系統設計與實作選擇，
+    後者專注於實驗數據之呈現與分析。
+  \item 第七章（討論）獨立設章，提供對結果之深入分析、瓶頸探討、
+    以及與相關研究之比較論述。
+\end{enumerate}
+
+
+% ============================================================
+% 第二部分：Related Work 擴充草稿
+% ============================================================
+
+\chapter{相關研究 (Related Work)}
+\label{ch:related-work}
+
+本章系統性地回顧與本研究相關之壓縮全文索引技術，
+並針對泛基因體索引之特殊需求，分析現有方法之優勢與限制。
+
+\section{壓縮全文索引基礎}
+\label{sec:rw-compressed-indexing}
+
+\subsection{Burrows-Wheeler Transform 與 FM-Index}
+
+Burrows 與 Wheeler 於 1994 年提出 BWT~\cite{BW94}，
+將字串 $T[1..n]$ 透過其所有循環排列之排序，
+產生一個利於壓縮的字元重排列 $B[1..n]$。
+Ferragina 與 Manzini 於 2000 年基於 BWT 提出 FM-Index~\cite{FM00}，
+首次實現在 $\Oh(n H_k(T))$ 位元空間內支援
+$\Oh(m)$ 時間之 count 查詢與 $\Oh(m + \mathit{occ} \cdot \log^{1+\epsilon} n)$
+時間之 locate 查詢，其中 $H_k(T)$ 為第 $k$ 階經驗熵。
+FM-Index 之核心操作為 \emph{Backward Search}：
+透過反覆計算 $\rank_c(B, i)$ 縮小 Suffix Array 區間。
+
+此後，壓縮全文索引之研究主軸逐漸從基於熵的空間界限轉向基於
+\emph{字串重複性度量} (repetitiveness measures) 之空間分析，
+因為後者更能精確反映實務中高重複性資料（如基因體集合）之壓縮特性。
+
+\subsection{字串重複性度量指標}
+
+Kempa 與 Prezza 於 2018 年提出 \emph{String Attractor}
+概念~\cite{KP18}，為各類重複性度量提供統一之下界框架。
+主要度量指標及其關係如下：
+
+\begin{itemize}
+  \item $\delta$（Substring Complexity Measure）：
+    定義為 $\delta = \max_{k \ge 1} d_k / k$，
+    其中 $d_k$ 為長度 $k$ 之相異子字串數。此為所有已知度量之下界。
+  \item $\gamma$（String Attractor Size）：最小集合 $\Gamma$
+    使得每個相異子字串之至少一個出現包含 $\Gamma$ 中某元素。
+  \item $z$（LZ77 Parse Size）：Lempel-Ziv 77 分解之短語數。
+  \item $r$（BWT Runs）：BWT 中最大等字元 run 的數目。
+  \item $g$（Grammar Size）：產生 $T$ 之最小 Straight-Line Program 大小。
+\end{itemize}
+
+已知關係為~\cite{KK20,NAV21}：
+\[
+  \delta \le \gamma \le z \le g, \quad
+  r = \Oh(z \log^2(n/z)), \quad
+  z = \Oh(r \log(n/r)).
+\]
+
+本研究提出之 $\rcollapse$ 為在多字串環境下對 $r$ 之推廣，
+其核心貢獻在於消除原始 $r$ 度量中隨 $k$ 線性增長之因子。
+
+\section{r-Index 系列研究}
+\label{sec:rw-r-index}
+
+\subsection{標準 r-Index}
+
+Gagie、Navarro 與 Prezza 於 2018/2020 年提出
+r-Index~\cite{GNP20}，為壓縮索引研究之里程碑。
+其核心洞見為：BWT 之 run 數 $r$ 直接反映文本之重複程度，
+且 $\Oh(r)$ 空間即足以支援全功能之全文索引。
+
+r-Index 之結構包含三項關鍵組件：
+\begin{enumerate}
+  \item \textbf{Run-Length Encoded BWT (RLBWT)：}
+    以 $r$ 個 $(c_i, \ell_i)$ 對儲存 BWT，空間 $\Oh(r)$ words。
+  \item \textbf{SA Samples at Run Boundaries：}
+    在每個 BWT run 的首末位置各儲存一個 SA 值，
+    共 $2r$ 個 samples。此設計基於 \emph{Toehold Lemma}：
+    若已知 $\SA[i]$，則 $\SA[\LF(i)] = \SA[i] - 1$，
+    因此可透過 LF-walk 從任意已知 sample 推導出鄰近位置之 SA 值。
+  \item \textbf{Predecessor 資料結構：}
+    用於 $\Oh(\log r)$ 時間內定位最近之 sampled position。
+\end{enumerate}
+
+查詢複雜度為：Count $\Oh(m \log(n/r))$，Locate $\Oh(m \log(n/r) + \mathit{occ})$。
+
+\textbf{標準 r-Index 之限制。}
+當索引對象為 $k$ 個高度相似的字串之串接 $T = S_1\$_1 \cdots S_k\$_k$ 時，
+BWT run 數 $\rconcat$ 隨 $k$ 線性增長。
+具體而言，若 $k$ 個字串各有 $D$ 個 variant 位置，
+$\rconcat = \Theta(r_R + D \cdot k)$，
+其中 $r_R$ 為單一參考字串之 BWT run 數。
+此線性增長之根本原因在於：每個 variant 位置使得
+$k$ 個字串之後綴在排序後交錯排列，
+導致 BWT 中出現 $\Theta(k)$ 次字元交替，
+形成所謂的 \emph{variant-induced run shattering}。
+
+\subsection{Move-r：最佳化 LF-Mapping}
+
+Bertram、Fischer 與 Nalbach 於 2024 年提出
+Move-r~\cite{MOVE24}，透過預計算每個 BWT run 在 LF-mapping
+下之目標 run，實現 $\Oh(1)$ amortized 之 LF 步驟。
+此方法將 count 查詢之時間複雜度改進至 $\Oh(m + \log(n/r))$
+（amortized $\Oh(m)$），locate 改進至 $\Oh(m + \mathit{occ})$。
+
+Move-r 之核心概念為 \emph{Move Data Structure}：
+為每個 run $\rho$ 預計算 $(\mathrm{dest\_run}(\rho), \mathrm{dest\_offset}(\rho))$，
+使得 LF-mapping 可直接查表完成，無需每步執行 Binary Search over runs。
+此技術原理上可直接應用於本研究之 Collapse-BWT，
+將 Corrected LF-Mapping 之時間從
+$\Oh(\log \rcollapse + \log V)$ 改進至 $\Oh(1)$ amortized
+（僅需在 variant position 額外查詢 correction，仍為 $\Oh(\log V)$）。
+
+\textbf{Move-r 之限制。}
+Move-r 未解決 $\rconcat$ 隨 $k$ 增長之根本問題：
+其空間仍為 $\Oh(\rconcat)$，在多字串場景下依然承受
+variant-induced run shattering 之代價。
+本研究與 Move-r 具互補性：本研究減少 run 數（$\rcollapse \ll \rconcat$），
+Move-r 最佳化每步 LF 操作之時間。
+理想架構為兩者之結合。
+
+\subsection{Optimal-Time Queries}
+
+Nishimoto 與 Tabei 於 2021 年提出~\cite{NT21}
+在 $\Oh(r)$ 空間內達成 $\Oh(m + \mathit{occ} \log \log(n/r))$
+之最佳 locate 時間，是目前理論上最優之結果。
+其技術核心為 balanced grammar 上之 random access 結構。
+此方法之空間常數較大，實務效能尚未獲得充分驗證。
+
+\section{字串集合之 BWT 索引}
+\label{sec:rw-collection-bwt}
+
+\subsection{Extended BWT (eBWT)}
+
+Extended BWT (eBWT)~\cite{EBWT24} 為針對字串集合之 BWT 變體，
+將每個字串視為循環字串進行排序，無需引入 sentinel 字元。
+eBWT 之 run 數 $\rebwt$ 通常小於 $\rconcat$，
+因其避免了 sentinel 字元造成之額外 run break。
+
+Boucher、Cenzato、Lipt\'{a}k、Rossi 與 Sciortino 於 2024 年
+將 r-Index 架構推廣至 eBWT~\cite{EBWT24}，
+在 $\Oh(\rebwt)$ 空間內實現 count 與 locate 查詢。
+
+\textbf{eBWT 之限制。}
+eBWT 避免了 sentinel-induced run break，但未解決
+variant-induced run shattering。本研究之
+Theorem~\ref{thm:rcollapse-rebwt} 證明 $\rcollapse \le \rebwt + 1$，
+說明 Collapse-BWT 之壓縮效能嚴格不劣於 eBWT。
+此外，eBWT 之循環字串假設在基因體應用中並非自然的建模方式，
+且 eBWT 之建構演算法之實務效能仍有改進空間。
+
+\subsection{BWT 變體之總覽}
+
+Cenzato、Guerrini、Lipt\'{a}k 與 Rosone 於 2024 年~\cite{CENZ24}
+系統性地比較了字串集合之各種 BWT 變體，
+包含 concatenation BWT、eBWT、multi-string BWT (msBWT)、
+以及 generalized BWT 等。
+該研究指出，各 BWT 變體在 run 數、建構效能、與查詢支援方面各有優劣，
+尚無單一方法能在所有面向同時達到最優。
+
+本研究之 Collapse-BWT 可視為此分類框架之新成員：
+其結合了 concatenation BWT 之標準建構流程與跨字串同源性利用，
+在 run 壓縮效能上提供了目前已知之最佳理論保證（$k$-independent bound）。
+
+\section{泛基因體索引}
+\label{sec:rw-pangenome}
+
+\subsection{GBWT：Graph BWT}
+
+Sir\'{e}n 等人於 2020 年提出 GBWT (Graph BWT)~\cite{SIR20}，
+為目前泛基因體索引之主流方法。
+GBWT 將多個 haplotype 表示為 variation graph 上之路徑，
+並以 BWT-like 之結構儲存路徑資訊。
+
+GBWT 之優勢在於可自然地處理 insertion、deletion 等結構變異，
+且已整合至 vg toolkit 等主流泛基因體分析工具中。
+然而，GBWT 之空間分析與 $r$ 無直接關係，
+且其查詢模型為 graph traversal 而非 standard pattern matching，
+兩者之應用場景有所區別。
+
+\subsection{Prefix-Free Parsing (PFP)}
+
+Boucher 等人於 2019 年提出 Prefix-Free Parsing
+(PFP)~\cite{BCGR19}，為可擴展之 BWT 建構演算法，
+能在 $\Oh(N/p)$ working space 內建構大規模字串集合之 BWT，
+其中 $p$ 為 parsing window 之大小。
+PFP 為本研究之建構 pipeline 之基礎：
+ms-r-index 之 Phase 1 即使用 PFP 建構串接 BWT。
+
+\subsection{泛基因體參考標準}
+
+Human Pangenome Reference Consortium (HPRC) 於 2023 年釋出
+47 個個體之 haplotype-resolved genome assemblies~\cite{HPRC23}，
+共 94 個 haplotypes，總長度約 280 Gbp。
+此資料集已成為泛基因體索引研究之標準 benchmark。
+
+1000 Genomes Project 提供 2504 個個體之變異資訊，
+可用於生成大規模（$k$ 達數千）之 haplotype 集合，
+適合測試本研究在極大 $k$ 下之 scalability。
+
+\section{現有方法之限制與本研究定位}
+\label{sec:rw-position}
+
+\begin{table}[htbp]
+\centering
+\caption{現有方法之特性比較。$N$ 為總長度，$k$ 為字串數，
+  $D$ 為 variant 位置數，$V = D \cdot \min(f,1-f) \cdot k$。}
+\label{tab:comparison}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{方法} & \textbf{空間} & \textbf{$k$-independent} &
+  \textbf{Exact Count} & \textbf{Document Listing} \\
+\midrule
+Standard r-Index~\cite{GNP20} & $\Oh(\rconcat)$ &
+  \texttimes & \checkmark & \texttimes \\
+Move-r~\cite{MOVE24} & $\Oh(\rconcat)$ &
+  \texttimes & \checkmark & \texttimes \\
+eBWT r-Index~\cite{EBWT24} & $\Oh(\rebwt)$ &
+  \texttimes & \checkmark & \texttimes \\
+GBWT~\cite{SIR20} & graph-dependent &
+  \checkmark & graph walk & path-level \\
+\midrule
+\textbf{ms-r-Index (本研究)} & $\Oh(\rcollapse + V)$ &
+  \checkmark & \checkmark & \checkmark \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+表~\ref{tab:comparison} 總結了本研究相對於現有方法之定位。
+本研究之獨特貢獻在於同時達成三項目標：
+(1) 空間隨 $k$ 增長之漸近獨立性、
+(2) 與標準 r-Index 完全一致之 exact count/locate 查詢、
+(3) 基於 source bitvector 之 document listing 查詢。
+
+
+% ============================================================
+% 第三部分：真實基因體資料之實驗設計
+% ============================================================
+
+\chapter{真實基因體實驗設計}
+\label{ch:real-experiments}
+
+本章提出使用真實基因體資料集驗證 ms-r-Index 之實驗方法論。
+目前之實驗結果僅基於合成資料，
+為使論文達到頂尖碩士論文之學術標準，
+必須在具代表性之真實資料集上進行完整驗證。
+
+\section{資料集選擇}
+\label{sec:datasets}
+
+\subsection{資料集 1：HPRC Chromosome 20}
+
+\begin{description}
+  \item[來源] Human Pangenome Reference Consortium (HPRC)
+    Year 1 Release~\cite{HPRC23}。
+  \item[規格] 47 個個體 $\times$ 2 haplotypes = 94 haplotypes，
+    chromosome 20，每條約 64 Mbp，總長度約 6 Gbp。
+  \item[Similarity] $>$ 99.9\%（人類個體間之平均序列差異約 0.1\%）。
+  \item[選擇理由] HPRC 為泛基因體研究之國際標準 benchmark，
+    chromosome 20 之大小適中，可在合理之計算資源下完成實驗。
+    $k = 94$ 為實務上有意義之 haplotype 數量。
+  \item[取得方式] 自 HPRC AWS S3 bucket 或 NCBI GenBank
+    下載各 haplotype 之 FASTA 檔案。
+  \item[子集實驗] 取 $k \in \{2, 4, 8, 16, 32, 64, 94\}$
+    個 haplotypes 分別建構索引，觀察 $\rcollapse$ 與 $\rconcat$
+    隨 $k$ 之變化趨勢。
+\end{description}
+
+\subsection{資料集 2：E.\ coli 菌株集合}
+
+\begin{description}
+  \item[來源] NCBI RefSeq 之 \textit{Escherichia coli} 完整基因體。
+  \item[規格] 選取 500 株具代表性之 E.\ coli 基因體，
+    每條約 5 Mbp，總長度約 2.5 Gbp。
+  \item[Similarity] 約 90--95\%（E.\ coli 菌株間之 ANI 值）。
+  \item[選擇理由] E.\ coli 為代表性之中等差異度資料集。
+    相較於人類基因體之 $> 99.9\%$ similarity，
+    E.\ coli 菌株間之 5--10\% 差異度可測試本方法在
+    較高 divergence 下之表現，驗證 Hypothesis H5
+    （advantage diminishes at $> 5\%$ divergence）。
+  \item[比對需求] 使用 minimap2 或 MUMmer 進行
+    pairwise alignment 以確定 homologous position groups。
+\end{description}
+
+\subsection{資料集 3：SARS-CoV-2 病毒株集合}
+
+\begin{description}
+  \item[來源] GISAID 或 NCBI GenBank 之 SARS-CoV-2 完整基因體。
+  \item[規格] 選取 1000--10000 株病毒基因體，
+    每條約 30 Kbp，總長度 30 Mbp -- 300 Mbp。
+  \item[Similarity] 約 99.5--99.9\%。
+  \item[選擇理由] SARS-CoV-2 提供極大之 $k$ 值
+    （可達數千至數萬株），適合測試 source bitvector 在
+    $k > 64$ 時之 scalability。
+    此外，病毒基因體長度短，有利於快速迭代實驗。
+  \item[特殊考量] 病毒基因體之變異主要為 SNP，
+    但亦包含少量之 insertion/deletion，
+    需驗證 Theorem~\ref{thm:indel-bound} 之實務適用性。
+\end{description}
+
+\section{量測指標}
+\label{sec:metrics}
+
+\subsection{建構效能指標}
+
+\begin{enumerate}
+  \item \textbf{Construction Time（建構時間）：}
+    從讀取原始 FASTA 檔案至完成索引建構之 wall-clock 時間。
+    分別記錄各 phase 之時間（BWT 建構、homology grouping、
+    consensus 計算、variant store 建構、SA sampling）。
+
+  \item \textbf{Peak Memory（峰值記憶體）：}
+    建構過程中之最大 RSS (Resident Set Size)。
+    使用 \texttt{/usr/bin/time -v} (Linux) 或
+    \texttt{getrusage()} 系統呼叫記錄。
+    此指標直接決定方法在有限硬體資源下之可行性。
+
+  \item \textbf{Intermediate Data Size：}
+    建構中間產物（完整 SA、BWT 等）之磁碟/記憶體佔用。
+    記錄是否需要 external memory 演算法。
+\end{enumerate}
+
+\subsection{索引空間指標}
+
+\begin{enumerate}
+  \item \textbf{BWT Run Counts：} $\rconcat$、$\rebwt$（若可取得）、
+    $\rcollapse$，以及 $\rcollapse / \rconcat$ 比值。
+
+  \item \textbf{Index Size（位元組）：}
+    索引之各組件佔用空間：
+    \begin{itemize}
+      \item Collapsed RLBWT：$\Oh(\rcollapse)$ words
+      \item Variant Correction Store：$\Oh(V)$ words
+      \item SA Samples (primary)：$\Oh(\rcollapse)$ words
+      \item SA Samples (secondary)：$\Oh(\rconcat)$ words
+      \item Source Bitvectors：$\Oh(\rcollapse \cdot \lceil k / w \rceil)$ words
+      \item Auxiliary structures：rank/select support
+    \end{itemize}
+
+  \item \textbf{Bits per Character (bpc)：}
+    索引總大小（位元）除以總字串長度 $N$，
+    為衡量壓縮效能之標準化指標。
+
+  \item \textbf{Variant Count $V$：}
+    實際之 variant position 數量，
+    以及 $V / (D \cdot k)$ 比值
+    （衡量 minority allele frequency 之影響）。
+\end{enumerate}
+
+\subsection{查詢效能指標}
+
+\begin{enumerate}
+  \item \textbf{Count Query Time：}
+    使用不同長度 $m \in \{8, 16, 32, 64, 128, 256, 512, 1024\}$
+    之 pattern 進行 count 查詢。
+    Pattern 來源：從原始字串中隨機抽取之子字串
+    （保證至少有一個出現）。
+    每個長度至少執行 1000 次查詢，
+    記錄平均時間與標準差。
+
+  \item \textbf{Locate Query Time：}
+    同上之 pattern，記錄 locate 之時間，
+    並以 $\mathit{occ}$ 正規化（time per occurrence）。
+
+  \item \textbf{Document Listing Time：}
+    同上之 pattern，記錄 document listing 之時間，
+    並與使用 locate 後再去重之 naive 方法比較。
+\end{enumerate}
+
+\section{Baseline 方法}
+\label{sec:baselines}
+
+\begin{enumerate}
+  \item \textbf{Standard r-Index~\cite{GNP20}：}
+    使用 \texttt{nicolaprezza/r-index} 實作。
+    在串接 $T$ 上建構標準 r-Index 作為主要 baseline。
+
+  \item \textbf{Move-r~\cite{MOVE24}：}
+    使用 \texttt{LukasNalbach/Move-r} 實作。
+    代表 r-Index 在 LF-mapping 最佳化後之最佳效能。
+
+  \item \textbf{eBWT r-Index~\cite{EBWT24}：}
+    使用 \texttt{davidecenzato/extended\_r-index} 實作。
+    代表不使用 sentinel 之方法。
+
+  \item \textbf{GBWT~\cite{SIR20}：}
+    使用 \texttt{jltsiren/gbwt} 實作。
+    代表 graph-based 泛基因體索引方法。
+
+  \item \textbf{Raw FM-Index：}
+    使用 SDSL-lite 之 \texttt{csa\_wt} 建構未壓縮之 FM-Index
+    作為 uncompressed baseline。
+\end{enumerate}
+
+\section{預期結果論述}
+\label{sec:expected-results}
+
+根據合成資料實驗之觀察及理論分析，
+我們對真實資料實驗提出以下預期：
+
+\subsection{HPRC Chromosome 20（$k = 94$）}
+
+\begin{enumerate}
+  \item \textbf{$\rcollapse / \rconcat$ 比值預期為 0.05--0.20。}
+    理由：人類基因體之 haplotype 間差異約 0.1\%
+    （每 1000 bp 約 1 個 SNP），
+    即 chromosome 20 之 $D \approx 64{,}000$ variant sites。
+    合成資料實驗顯示，在 $D/n \approx 0.05$ 時，
+    $\rcollapse / \rconcat$ 約為 0.56（$k=64$）。
+    真實基因體之 $D/n \approx 0.001$（遠低於合成資料之設定），
+    預期壓縮效能更佳。
+
+  \item \textbf{ms-r-Index 之 index size 預期為標準 r-Index 之 15--30\%。}
+    理由：$\rcollapse \ll \rconcat$ 使 RLBWT 組件大幅縮小，
+    但 SA samples（secondary）仍需 $\Oh(\rconcat)$ 空間，
+    限制整體壓縮比。Count-only 索引（不含 locate support）
+    之壓縮效能應更為顯著。
+
+  \item \textbf{Count 查詢速度預期優於標準 r-Index 1.5--3 倍。}
+    理由：$\rcollapse \ll \rconcat$ 意味著 Backward Search
+    之每步 Binary Search 在更短之 run 序列上進行。
+    然而，correction 查詢（$\Oh(\log V)$）為額外成本，
+    需視 $V$ 之大小決定實際效能。
+    以 $k = 94$、$f \approx 0.5$、$D \approx 64{,}000$ 估算，
+    $V \approx 64{,}000 \times 0.5 \times 94 \approx 3{,}000{,}000$。
+    此數量級之 correction 查詢（$\log V \approx 22$ bits）
+    可能抵消部分因 run 數減少而獲得之加速。
+\end{enumerate}
+
+\subsection{E.\ coli 集合（$k = 500$）}
+
+\begin{enumerate}
+  \item \textbf{壓縮效能預期較 HPRC 為低。}
+    E.\ coli 菌株間差異約 5--10\%，$D/n$ 遠高於人類基因體。
+    根據 Theorem~\ref{thm:collapse-bound}，
+    $\rcollapse \le r_R + \Oh(D \cdot \sigma \cdot \log(n/D))$，
+    當 $D$ 較大時 $\rcollapse$ 亦較大，
+    壓縮比率（$\rcollapse / \rconcat$）預期為 0.4--0.7。
+
+  \item \textbf{此為驗證 Hypothesis H5 之關鍵資料集。}
+    預期觀察到壓縮效能隨 divergence 增加而遞減，
+    在 divergence $> 10\%$ 時趨近於無效
+    （$\rcollapse \approx \rconcat$）。
+\end{enumerate}
+
+\subsection{SARS-CoV-2（$k = 1000$--$10000$）}
+
+\begin{enumerate}
+  \item \textbf{預期展現 ms-r-Index 在大 $k$ 下之優勢。}
+    病毒基因體之高相似度（$> 99.5\%$）與大 $k$
+    為本方法之最佳應用場景。
+    $\rcollapse / \rconcat$ 預期在 $k = 10000$ 時低於 0.05。
+
+  \item \textbf{Source bitvector 之空間將成為瓶頸。}
+    $k = 10000$ 時每個 collapsed run 需
+    $\lceil 10000 / 64 \rceil = 157$ 個 64-bit words
+    儲存 source bitvector。
+    此將顯著影響整體空間效率，
+    驗證本章後續討論之 bitvector scaling 瓶頸。
+\end{enumerate}
+
+
+% ============================================================
+% 第四部分：實務瓶頸討論
+% ============================================================
+
+\chapter{實務瓶頸分析與優化方向}
+\label{ch:bottlenecks}
+
+本章針對 ms-r-Index 在實務部署中所面臨之兩項關鍵瓶頸進行分析：
+SA Samples 之空間佔用、以及 source bitvector 在大 $k$ 場景下之效能影響。
+
+\section{SA Samples 之空間瓶頸}
+\label{sec:sa-bottleneck}
+
+\subsection{問題描述}
+
+在 ms-r-Index 之 v3 架構中，SA Samples 分為兩類：
+\begin{itemize}
+  \item \textbf{Primary samples}（$2\rcollapse$ 個）：
+    位於 collapsed run 之首末位置。
+  \item \textbf{Secondary samples}（至多 $2(\rconcat - \rcollapse)$ 個）：
+    位於原始 BWT run 之首末位置中
+    未被 primary samples 涵蓋者。
+\end{itemize}
+
+E6 實驗（Space Breakdown）之結果清楚揭示此瓶頸：
+以 $n = 300$、$D = 15$、$k = 64$ 之合成資料為例，
+SA samples 佔總空間之 53\%（1412 words 中之 SA samples 為主要貢獻），
+而 collapsed RLBWT 僅佔 18\%（524 words）。
+此現象之根本原因在於：\textbf{locate 查詢之正確性要求在
+original BWT run boundary 處保持 SA samples}，
+而 original run boundary 之數量為 $\Oh(\rconcat)$，
+並未因 collapse 操作而減少。
+
+\subsection{形式化分析}
+
+定義 ms-r-Index 之總空間為：
+\[
+  S_{\mathrm{total}} = S_{\mathrm{RLBWT}} + S_{\mathrm{variant}} +
+  S_{\mathrm{SA}} + S_{\mathrm{source}} + S_{\mathrm{aux}}
+\]
+其中各組件之空間分別為：
+\begin{align*}
+  S_{\mathrm{RLBWT}} &= \Oh(\rcollapse) & \text{(Collapsed RLBWT)} \\
+  S_{\mathrm{variant}} &= \Oh(V) & \text{(Variant Correction Store)} \\
+  S_{\mathrm{SA}} &= \Oh(\rcollapse + \rconcat) & \text{(Primary + Secondary SA Samples)} \\
+  S_{\mathrm{source}} &= \Oh(\rcollapse \cdot \lceil k/w \rceil) & \text{(Source Bitvectors)} \\
+  S_{\mathrm{aux}} &= \Oh(\rcollapse) & \text{(Rank/Select Auxiliary)}
+\end{align*}
+
+當 $\rcollapse \ll \rconcat$ 時（大 $k$ 場景），
+$S_{\mathrm{SA}}$ 中之 $\Oh(\rconcat)$ 項成為支配項，
+使得 collapse 對 RLBWT 組件之壓縮效益被 SA samples 稀釋。
+
+具體而言，空間節省比率為：
+\[
+  \text{savings} = 1 - \frac{S_{\mathrm{total}}^{\mathrm{ms}}}{S_{\mathrm{total}}^{\mathrm{std}}}
+  = 1 - \frac{\rcollapse + V + \rconcat + \rcollapse \cdot \lceil k/w \rceil}
+              {2 \rconcat}
+\]
+
+在 $k \le w$（64-bit machine 上 $k \le 64$）之條件下：
+\[
+  \text{savings} \approx 1 - \frac{2\rcollapse + V + \rconcat}{2\rconcat}
+  = \frac{\rconcat - 2\rcollapse - V}{2\rconcat}
+\]
+
+此式顯示，只有當 $2\rcollapse + V < \rconcat$ 時才有正的空間節省。
+對於 rare variants（$V$ 較小），
+此條件在 $\rcollapse < \rconcat / 2$ 時成立，
+即 collapse 至少需達到 50\% 之 run 減少率才能在含 locate support
+之完整索引中實現空間節省。
+
+\subsection{Count-Only 索引之空間優勢}
+
+若應用場景僅需 count 查詢（不需 locate），
+則可完全省略 secondary SA samples，空間降為：
+\[
+  S_{\mathrm{count\text{-}only}} = \Oh(\rcollapse + V)
+\]
+此時 collapse 之效益充分展現。
+以 $k = 64$ 為例，合成資料之 $\rcollapse + V = 262 + 288 = 550$，
+而 $\rconcat = 706$，節省 22\%。
+在真實基因體之 rare variant 場景（$V \ll \rconcat$），
+節省比率預期可達 60\% 以上。
+
+此觀察具重要的實務意涵：在許多泛基因體應用中
+（如 haplotype 頻率估計、k-mer 計數驗證、
+phylogenetic distance estimation），
+count 查詢即已足夠，不需 locate。
+因此，\textbf{count-only ms-r-Index 為本研究最具實務價值之產品形態。}
+
+\subsection{優化方向}
+
+針對需要 locate 支援之場景，以下為降低 SA samples 空間之可能方向：
+
+\begin{enumerate}
+  \item \textbf{差分編碼 (Delta Encoding)。}
+    Secondary SA samples 之值通常與鄰近之 primary samples 相差不大
+    （在高重複性資料中，相鄰 run boundary 之 SA 值差距有限）。
+    採用差分編碼後以 Elias-Fano 壓縮，
+    空間可降至 $\Oh(\rconcat \cdot \log(\delta_{\max} / \rconcat))$，
+    其中 $\delta_{\max}$ 為最大 SA 值差距。
+
+  \item \textbf{Sampling Rate 調整。}
+    不在所有 original run boundary 處取 sample，
+    而是每 $s$ 個 boundary 取一個，
+    以 $\Oh(s \cdot (\log \rcollapse + \log V))$ 之 locate 時間增加
+    換取 $\Oh(\rconcat / s)$ 之空間減少。
+    此為 space-time tradeoff 之經典策略。
+
+  \item \textbf{Hybrid Sampling。}
+    對 collapsed run boundaries 採用 dense sampling（primary），
+    對 original run boundaries 採用 sparse sampling（secondary），
+    利用 corrected LF-walk 在 sparse region 中導航。
+    此策略之分析需進一步研究。
+
+  \item \textbf{Move-r 整合。}
+    Move-r 之 $\Oh(1)$ amortized LF 操作可能允許以更少之 samples
+    達成相同之 locate 時間保證，
+    因其避免了逐步 binary search 之開銷。
+    具體而言，若 LF-walk 之每步成本為 $\Oh(1)$ 而非 $\Oh(\log r)$，
+    則 $\Oh(N / r)$ 步之 walk 時間亦僅為 $\Oh(N / r)$，
+    可接受更稀疏之 sampling 而不顯著影響 locate 效能。
+\end{enumerate}
+
+\section{Source Bitvector 在 $k > 64$ 時之效能影響}
+\label{sec:bitvector-bottleneck}
+
+\subsection{問題描述}
+
+ms-r-Index 之每個 collapsed run 附帶一個 $k$-bit source bitvector
+$\mathbf{b}_i \in \{0,1\}^k$，記錄哪些來源字串對該 run 有貢獻。
+此 bitvector 為 document listing 查詢之基礎：
+透過 OR 運算合併所有 overlapping runs 之 bitvector，
+即可得知哪些字串包含目標 pattern。
+
+在 64-bit 機器上，$k \le 64$ 時每個 bitvector 佔用一個 machine word，
+OR 運算為一條機器指令，效率極高。
+然而，當 $k > 64$ 時，bitvector 需以多個 word 表示，
+引發以下效能問題：
+
+\subsection{空間影響分析}
+
+每個 collapsed run 之 bitvector 佔用
+$\lceil k / w \rceil$ 個 words（$w = 64$）。
+Source bitvector 之總空間為：
+\[
+  S_{\mathrm{source}} = \rcollapse \cdot \lceil k / w \rceil \text{ words}
+\]
+
+\begin{table}[htbp]
+\centering
+\caption{Source bitvector 空間隨 $k$ 之增長
+  （假設 $\rcollapse = 10{,}000$）。}
+\label{tab:bitvector-scaling}
+\begin{tabular}{@{}rrrr@{}}
+\toprule
+$k$ & $\lceil k/64 \rceil$ & Total words & 佔總索引比例（估計）\\
+\midrule
+64    & 1   & 10{,}000    & $< 10\%$ \\
+128   & 2   & 20{,}000    & $\sim 15\%$ \\
+256   & 4   & 40{,}000    & $\sim 25\%$ \\
+1{,}024  & 16  & 160{,}000   & $\sim 50\%$ \\
+10{,}000 & 157 & 1{,}570{,}000 & $> 80\%$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+表~\ref{tab:bitvector-scaling} 顯示，
+當 $k$ 達到數千或更大時，source bitvector 成為索引之主要空間消耗。
+以 SARS-CoV-2 之 $k = 10{,}000$ 為例，
+source bitvector 將佔據索引總空間之 80\% 以上，
+嚴重影響整體壓縮效率。
+
+\subsection{時間影響分析}
+
+Document listing 查詢之時間複雜度為：
+\[
+  T_{\mathrm{doclist}} = \Oh\!\left(m \cdot (\log \rcollapse + \log V) +
+    r_{\mathrm{overlap}} \cdot \lceil k/w \rceil\right)
+\]
+
+當 $k = 10{,}000$ 時，$\lceil k/w \rceil = 157$，
+每個 overlapping run 之 OR 操作需存取 157 個 words。
+若 $r_{\mathrm{overlap}} = 100$（典型之短 pattern 查詢），
+則 OR 操作之總成本為 $100 \times 157 = 15{,}700$ 次 word 存取，
+可能導致顯著之 cache miss（$15{,}700 \times 8 = 125{,}600$ bytes，
+超出 L1 cache 容量）。
+
+此外，結果回傳時需掃描整個 $k$-bit bitvector
+以列舉所有包含 pattern 之字串，
+時間為 $\Oh(k / w)$。當 $k$ 極大時此亦非可忽略之成本。
+
+\subsection{Bitvector 稀疏性分析}
+
+在實務中，source bitvector 通常具有高度稀疏性或高度稠密性：
+
+\begin{itemize}
+  \item \textbf{Highly conserved regions}
+    （pattern 出現於幾乎所有字串）：
+    bitvector 接近全 1，set bit 數接近 $k$。
+  \item \textbf{Strain-specific regions}
+    （pattern 僅出現於少數字串）：
+    bitvector 高度稀疏，set bit 數遠小於 $k$。
+  \item \textbf{Common variant regions}
+    （pattern 出現於約半數字串）：
+    bitvector 之 set bit 數約為 $k/2$，
+    既不稀疏亦不稠密。
+\end{itemize}
+
+此稀疏/稠密結構為壓縮提供了可利用之特性。
+
+\subsection{優化方向}
+
+\begin{enumerate}
+  \item \textbf{Elias-Fano 編碼。}
+    對稀疏 bitvector（set bits $\ll k$），
+    以 Elias-Fano 結構儲存 set bit 之位置索引。
+    空間為 $\Oh(b \cdot (1 + \log(k/b)))$ bits per run，
+    其中 $b$ 為 set bit 數。
+    對 highly conserved regions 可使用互補表示
+    （儲存 unset bits）。
+    此方法之缺點為 OR 操作需逐一合併兩個 Elias-Fano 結構，
+    時間為 $\Oh(b_1 + b_2)$ 而非 $\Oh(k/w)$，
+    在 bitvector 稠密時反而更慢。
+
+  \item \textbf{Roaring Bitmap。}
+    使用 Roaring Bitmap 結構，將 $k$ bits 分為固定大小之 container
+    （通常為 65{,}536 bits），每個 container 依其稠密度自動選擇
+    array、bitmap、或 run-length 表示法。
+    此方法在工程上成熟且效能穩定，
+    適合 $k$ 在數百至數萬之範圍。
+    OR 操作之效能亦有充分之最佳化。
+
+  \item \textbf{Run-Level 壓縮。}
+    觀察到相鄰 collapsed runs 之 source bitvector 通常高度相似
+    （因排序相鄰之後綴傾向來自相同之字串子集）。
+    可僅儲存相鄰 runs 間 bitvector 之差異（XOR），
+    以 run-length encoding 壓縮差異位元。
+    此方法需額外之 prefix-OR 解碼步驟，
+    但可顯著降低空間。
+
+  \item \textbf{分層 Document Listing。}
+    放棄直接儲存完整之 $k$-bit bitvector，
+    改用 hierarchical 架構：
+    將 $k$ 個字串分為 $\lceil k / w \rceil$ 個 group，
+    每個 run 僅儲存 group-level bitvector
+    （一個 $\lceil k/w \rceil$-bit word 標記哪些 group 有貢獻）。
+    需要精確之 document list 時，
+    再透過 locate 或二次查詢取得 group 內之具體字串。
+    此方法之空間降為 $\Oh(\rcollapse \cdot \lceil k / w^2 \rceil)$。
+
+  \item \textbf{省略 Source Bitvector。}
+    若應用場景不需 document listing 查詢
+    （僅需 count 與 locate），
+    可完全省略 source bitvector，
+    將空間降為 $\Oh(\rcollapse + V)$。
+    Document listing 可改由 locate 結果推導
+    （$\Oh(\mathit{occ})$ 時間），
+    在 $\mathit{occ}$ 不大時仍可接受。
+\end{enumerate}
+
+\section{綜合瓶頸分析與建議}
+
+綜合上述兩項瓶頸分析，ms-r-Index 之最佳部署策略取決於應用場景：
+
+\begin{table}[htbp]
+\centering
+\caption{依應用場景之建議配置。}
+\label{tab:deployment}
+\begin{tabular}{@{}llll@{}}
+\toprule
+\textbf{場景} & \textbf{查詢需求} & \textbf{SA Samples} & \textbf{Source Bitvectors} \\
+\midrule
+Haplotype 頻率估計 & Count only & Primary only & 省略 \\
+Read mapping & Count + Locate & Primary + Secondary & 省略 \\
+Strain identification & Count + DocList & Primary only & Roaring Bitmap \\
+全功能索引 & Count + Locate + DocList & Full sampling & 依 $k$ 選擇 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent
+此分析亦揭示了未來研究之重要方向：
+設計一個 \emph{unified sampling strategy}，
+使得 SA samples 之數量隨 $\rcollapse$ 而非 $\rconcat$ 增長，
+同時維持 $\Oh(\text{polylog})$ 之 locate 時間。
+此問題之解決將使 ms-r-Index 之所有組件均達成 $k$-independent 之空間界限，
+為最終之理論目標。
+
+
+% ============================================================
+% 參考文獻（供本擴展文件引用）
+% ============================================================
+
+\begin{thebibliography}{99}
+
+\bibitem{BW94}
+M.~Burrows and D.~J.~Wheeler.
+\newblock A block-sorting lossless data compression algorithm.
+\newblock Technical Report 124, Digital Equipment Corporation, 1994.
+
+\bibitem{FM00}
+P.~Ferragina and G.~Manzini.
+\newblock Opportunistic data structures with applications.
+\newblock In \emph{Proc.\ FOCS}, pages 390--398, 2000.
+
+\bibitem{GNP20}
+T.~Gagie, G.~Navarro, and N.~Prezza.
+\newblock Fully functional suffix trees and optimal text searching in
+  {BWT}-runs bounded space.
+\newblock \emph{Journal of the ACM}, 67(1):2, 2020.
+
+\bibitem{NT21}
+Y.~Nishimoto and Y.~Tabei.
+\newblock Optimal-time queries on {BWT}-runs compressed indexes.
+\newblock In \emph{Proc.\ ICALP}, pages 101:1--101:15, 2021.
+
+\bibitem{KP18}
+D.~Kempa and N.~Prezza.
+\newblock At the roots of dictionary compression: String attractors.
+\newblock In \emph{Proc.\ STOC}, pages 827--840, 2018.
+
+\bibitem{KK20}
+D.~Kempa and T.~Kociumaka.
+\newblock Resolution of the Burrows-Wheeler transform conjecture.
+\newblock In \emph{Proc.\ FOCS}, pages 1002--1013, 2020.
+
+\bibitem{BCGR19}
+C.~Boucher, T.~Gagie, A.~Kuhnle, B.~Langmead, G.~Manzini, and T.~Mun.
+\newblock Prefix-free parsing for building big {BWT}s.
+\newblock \emph{Algorithmica}, 82(6):1722--1748, 2019.
+
+\bibitem{MOVE24}
+N.~Bertram, J.~Fischer, and L.~Nalbach.
+\newblock Move-$r$: Optimizing the $r$-index.
+\newblock In \emph{Proc.\ SEA}, pages 1:1--1:18, 2024.
+
+\bibitem{EBWT24}
+C.~Boucher, D.~Cenzato, Z.~Lipt\'{a}k, M.~Rossi, and M.~Sciortino.
+\newblock $r$-Indexing the {eBWT}.
+\newblock \emph{Information and Computation}, 2024.
+
+\bibitem{NAV21}
+G.~Navarro.
+\newblock Indexing highly repetitive string collections, {Part I}:
+  Repetitiveness measures.
+\newblock \emph{ACM Computing Surveys}, 54(2):29, 2021.
+
+\bibitem{SIR20}
+J.~Sir\'{e}n, E.~Garrison, A.~M.~Novak, B.~Paten, and R.~Durbin.
+\newblock Haplotype-aware graph indexes.
+\newblock \emph{Bioinformatics}, 36(2):400--407, 2020.
+
+\bibitem{CENZ24}
+D.~Cenzato, V.~Guerrini, Z.~Lipt\'{a}k, and G.~Rosone.
+\newblock A survey of {BWT} variants for string collections.
+\newblock \emph{Bioinformatics}, 2024.
+
+\bibitem{HPRC23}
+Human Pangenome Reference Consortium.
+\newblock A draft human pangenome reference.
+\newblock \emph{Nature}, 617:312--324, 2023.
+
+\bibitem{MONI21}
+M.~Rossi, M.~Oliva, B.~Langmead, T.~Gagie, and C.~Boucher.
+\newblock {MONI}: A pangenomic index for finding maximal exact matches.
+\newblock \emph{Journal of Computational Biology}, 29(2):169--187, 2022.
+
+\bibitem{GAGIE19}
+T.~Gagie, G.~Navarro, and N.~Prezza.
+\newblock Optimal-time text indexing in {BWT}-runs bounded space.
+\newblock In \emph{Proc.\ SODA}, pages 1459--1477, 2018.
+
+\end{thebibliography}
+
+\end{document}
