@@ -1,0 +1,5 @@
+pattern_len,n_queries,avg_time_us,correct_pct
+8,25,25.4,100
+12,25,32.1,100
+16,25,30.46,100
+20,25,50.31,100

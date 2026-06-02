@@ -187,9 +187,3 @@ ms-r-index/
 5. **嚴格理論證明**: 完善 r_collapse ≤ r_R + O(d) 的 tight bound 證明
 
 ---
-
-## 致謝 / Acknowledgements
-
-- 原始 r-index: Gagie, Navarro, Prezza (JACM 2020)
-- Move-r: Bertram et al. (SEA 2024)
-- eBWT: Boucher, Cenzato, Lipták, Rossi, Sciortino (Info & Comp 2024)

@@ -25,3 +25,17 @@ Thumbs.db
 __pycache__/
 *.pyc
 *.pyo
+
+# LaTeX auxiliary files
+*.aux
+*.log
+*.out
+*.toc
+*.fdb_latexmk
+*.fls
+*.synctex.gz
+*.xdv
+*.blg
+*.bbl
+ms-r-index/docs/_aux/
+_to_delete/

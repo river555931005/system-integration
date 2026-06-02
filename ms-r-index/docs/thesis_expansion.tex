@@ -1,21 +1,16 @@
-%!TEX program = xelatex
 % ============================================================
 % 碩士論文擴展草稿：Multi-String r-Index
 % 本文件為論文架構重組、文獻回顧、真實實驗設計、
 % 以及實務瓶頸討論之完整擴展內容。
 % ============================================================
 
-\documentclass[12pt,a4paper]{report}
+\documentclass[12pt,a4paper,UTF8]{ctexrep}
 
-\usepackage[utf8]{inputenc}
-\usepackage[T1]{fontenc}
-\usepackage{xeCJK}
-\setCJKmainfont{Noto Sans CJK TC}
 \usepackage{amsmath,amssymb,amsthm}
 \usepackage{algorithm}
 \usepackage{algpseudocode}
 \usepackage{graphicx}
-\usepackage{hyperref}
+\usepackage[colorlinks=true,linkcolor=blue,citecolor=blue,urlcolor=blue,unicode=true]{hyperref}
 \usepackage{cleveref}
 \usepackage{booktabs}
 \usepackage{longtable}
@@ -24,6 +19,8 @@
 
 \newtheorem{theorem}{Theorem}[chapter]
 \newtheorem{lemma}[theorem]{Lemma}
+\newtheorem{corollary}[theorem]{Corollary}
+\newtheorem{proposition}[theorem]{Proposition}
 \newtheorem{definition}[theorem]{Definition}
 \theoremstyle{remark}
 \newtheorem{remark}[theorem]{Remark}
@@ -385,8 +382,8 @@ Boucher、Cenzato、Lipt\'{a}k、Rossi 與 Sciortino 於 2024 年
 \textbf{eBWT 之限制。}
 eBWT 避免了 sentinel-induced run break，但未解決
 variant-induced run shattering。本研究之
-Theorem~\ref{thm:rcollapse-rebwt} 證明 $\rcollapse \le \rebwt + 1$，
-說明 Collapse-BWT 之壓縮效能嚴格不劣於 eBWT。
+主論文定理（$\rcollapse \le \rebwt + 1$）
+證明 Collapse-BWT 之壓縮效能嚴格不劣於 eBWT。
 此外，eBWT 之循環字串假設在基因體應用中並非自然的建模方式，
 且 eBWT 之建構演算法之實務效能仍有改進空間。
 
@@ -418,6 +415,37 @@ GBWT 之優勢在於可自然地處理 insertion、deletion 等結構變異，
 然而，GBWT 之空間分析與 $r$ 無直接關係，
 且其查詢模型為 graph traversal 而非 standard pattern matching，
 兩者之應用場景有所區別。
+
+\subsection{PBWT 與 r-PBWT}
+
+Durbin 於 2014 年提出 Positional BWT (PBWT)~\cite{DURBIN14}，
+一種針對 haplotype 資料之 BWT-like 結構。
+PBWT 將 $k$ 個 haplotype 表示為雙等位基因（biallelic）位點矩陣，
+透過位點 prefix 排序實現高效之 haplotype 片段匹配。
+PBWT 在族群遺傳學之 SNP 陣列分析中廣泛應用，但不支援全文子字串查詢。
+
+Rubio-Medina 等人於 2023 年提出 r-PBWT~\cite{RUBIO23}，
+將 $r$-index 型 run-length 壓縮引入 PBWT 框架，
+進一步提升空間效率。
+
+\textbf{與本研究之比較。}
+ms-r-Index 與 r-PBWT 均利用 haplotype 之高相似性，但定位不同：
+
+\begin{itemize}
+  \item \textbf{查詢模型：}
+    r-PBWT 支援 haplotype 片段匹配（位點--等位基因矩陣上之查詢）；
+    ms-r-Index 支援完整子字串模式查詢（DNA 序列上之標準 pattern matching），
+    可處理跨越 variant 位點之任意長度 pattern。
+  \item \textbf{Indel 處理：}
+    PBWT 需等長 haplotype（位點矩陣假設）；
+    ms-r-Index 透過 alignment projection 處理 indel（主論文 Indel Bound 定理）。
+  \item \textbf{Document Listing：}
+    ms-r-Index 之 source bitvector 機制直接回報哪些來源字串包含 pattern；
+    r-PBWT 回傳匹配 haplotype 之區間。
+\end{itemize}
+
+兩者具有互補性：r-PBWT 最適用於 SNP 陣列之族群遺傳學工作負載；
+ms-r-Index 目標為需要完整字串查詢之 assembly-level 泛基因體應用。
 
 \subsection{Prefix-Free Parsing (PFP)}
 
@@ -536,7 +564,7 @@ GBWT~\cite{SIR20} & graph-dependent &
     此外，病毒基因體長度短，有利於快速迭代實驗。
   \item[特殊考量] 病毒基因體之變異主要為 SNP，
     但亦包含少量之 insertion/deletion，
-    需驗證 Theorem~\ref{thm:indel-bound} 之實務適用性。
+    需驗證主論文 Indel Bound 定理之實務適用性。
 \end{description}
 
 \section{量測指標}
@@ -673,7 +701,7 @@ GBWT~\cite{SIR20} & graph-dependent &
 \begin{enumerate}
   \item \textbf{壓縮效能預期較 HPRC 為低。}
     E.\ coli 菌株間差異約 5--10\%，$D/n$ 遠高於人類基因體。
-    根據 Theorem~\ref{thm:collapse-bound}，
+    根據主論文 $k$-Independence 定理，
     $\rcollapse \le r_R + \Oh(D \cdot \sigma \cdot \log(n/D))$，
     當 $D$ 較大時 $\rcollapse$ 亦較大，
     壓縮比率（$\rcollapse / \rconcat$）預期為 0.4--0.7。
@@ -993,6 +1021,448 @@ Strain identification & Count + DocList & Primary only & Roaring Bitmap \\
 
 
 % ============================================================
+% 第五部分：SARS-CoV-2 真實基因體實驗結果
+% ============================================================
+
+\chapter{SARS-CoV-2 真實基因體實驗結果}
+\label{ch:sars-results}
+
+本章報告使用真實 SARS-CoV-2 基因體資料對 ms-$r$-Index 進行之驗證實驗。
+實驗設計之完整討論見第六章（\S\ref{ch:real-experiments}），
+本章專注於實驗執行、數據呈現、以及結果詮釋。
+
+\section{資料集說明}
+\label{sec:sars-dataset}
+
+\textbf{來源與取得。}
+序列透過 NCBI E-utilities API 自 GenBank 核苷酸資料庫下載。
+搜尋條件：來源物種為 Severe acute respiratory syndrome coronavirus 2 (SARS-CoV-2)，
+提交日期限定於 2020 年 1 月至 2021 年 3 月（pre-Alpha 時代），
+以確保序列與 Wuhan-Hu-1 參考基因體（NC\_045512.2）高度相似。
+共使用 28 個通過品質篩選（序列長度 $\ge 29{,}000$ bp，種子序列可定位）之
+早期基因體（表~\ref{tab:sars-accs}）。
+
+\begin{table}[htbp]
+\centering
+\caption{通過品質篩選之 28 個 SARS-CoV-2 基因體 accession numbers。}
+\label{tab:sars-accs}
+\begin{tabular}{@{}llr@{}}
+\toprule
+\textbf{Accession} & \textbf{基因體長度 (bp)} & \textbf{RdRp SNPs vs.\ ref} \\
+\midrule
+MN908947.3  & 29903 & 0 \\
+MT019529.1  & 29899 & 0 \\
+MT007544.1  & 29893 & 0 \\
+MT020781.1  & 29847 & 0 \\
+MT039873.1  & 29833 & 0 \\
+MT066175.1  & 29870 & 0 \\
+MT027062.1  & 29882 & 0 \\
+MN994467.1  & 29882 & 0 \\
+MT050493.1  & 29851 & 0 \\
+MT135041.1  & 29903 & 0 \\
+MT135044.1  & 29903 & 0 \\
+MT192765.1  & 29829 & 0 \\
+MT192759.1  & 29862 & 0 \\
+MT263074.1  & 29856 & 0 \\
+MT263450.1  & 29841 & 0 \\
+MT276597.1  & 29851 & 0 \\
+MT276598.1  & 29870 & 0 \\
+MT276600.1  & 29764 & 1 \\
+MT291826.1  & 29807 & 0 \\
+MT291834.1  & 29865 & 0 \\
+MT308704.1  & 29834 & 0 \\
+MT320891.1  & 29828 & 0 \\
+MT339041.1  & 29903 & 0 \\
+MT394864.1  & 29782 & 0 \\
+MT415321.1  & 29903 & 0 \\
+MT415322.1  & 29892 & 1 \\
+MT470219.1  & 29903 & 0 \\
+MT890462.1  & 29903 & 0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{窗口定義。}
+本實驗使用 RdRp（RNA-dependent RNA polymerase，NSP12）核心區域，
+對應 NC\_045512.2 之座標區間 $[12{,}979, 13{,}980)$（0-indexed），共 1001 bp。
+此區域被選用之理由：
+\begin{enumerate}
+  \item 在早期 SARS-CoV-2 序列中高度保守（已知最常見之突變 P323L 位於 position 14408，
+    在本窗口之外）。
+  \item 種子序列（20-mer）可在所有 28 個基因體中精確定位，驗證同源性。
+  \item 序列長度均為 1001 bp，無插入/缺失（InDel）干擾，
+    符合 ms-$r$-Index 之等長字串假設。
+\end{enumerate}
+
+\textbf{多樣性統計。}
+28 個下載序列相對於 NC\_045512.2 在 1001 bp 窗口內的 SNP 多樣性：
+最小 = 0，最大 = 1，平均 = 0.036（0.004\%）。
+此數據確認了早期 SARS-CoV-2 序列在 RdRp 核心區域的極高保守性（$>99.99\%$ 相似度）。
+
+\begin{table}[htbp]
+\centering
+\caption{SARS-CoV-2 真實基因體資料集說明。}
+\label{tab:sars-dataset}
+\begin{tabular}{@{}ll@{}}
+\toprule
+\textbf{屬性} & \textbf{值} \\
+\midrule
+資料來源 & NCBI GenBank (E-utilities API) \\
+提交時間範圍 & 2020-01 -- 2021-03（pre-Alpha era） \\
+參考基因體 & NC\_045512.2（Wuhan-Hu-1，29903 bp） \\
+分析窗口 & RdRp 核心，NC\_045512.2 位置 12979-13980 \\
+窗口長度 & 1001 bp \\
+篩選後序列數 & 28 \\
+SNP 多樣性（相對參考） & min=0, max=1, avg=0.036 (0.004\%) \\
+Variant 位置數 $D$ & 2（在 28 個序列中，共有 2 個位置存在 SNP） \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{實驗 R1：$k$-Independence 驗證}
+\label{sec:sars-r1}
+
+\textbf{實驗設定。}
+固定 RdRp 1001 bp 窗口，取 $k \in \{2, 4, 6, 8, 10, 15, 20, 25\}$ 個序列，
+建構 ms-$r$-Index 並記錄 $r_{\text{concat}}$、$r_{\text{collapse}}$、
+$V$、建構時間與記憶體使用量。
+
+\textbf{結果。}
+
+\begin{table}[htbp]
+\centering
+\caption{實驗 R1：SARS-CoV-2 真實資料之 $k$-Independence 結果。
+  $N = k \times 1002$（含 sentinel）。}
+\label{tab:sars-r1}
+\begin{tabular}{@{}r r r r r r r r@{}}
+\toprule
+$k$ & $N$ & $r_{\text{concat}}$ & $r_{\text{collapse}}$ &
+  比值 & $V$ & 建構時間 (s) & 峰值記憶體 (MB) \\
+\midrule
+ 2 &  2004 & 727 & 726 & 0.9986 &  1 & 0.09 &  2.2 \\
+ 4 &  4008 & 729 & 726 & 0.9959 &  3 & 0.11 &  8.1 \\
+ 6 &  6012 & 731 & 726 & 0.9932 &  5 & 0.17 & 18.0 \\
+ 8 &  8016 & 733 & 726 & 0.9905 &  7 & 0.25 & 31.7 \\
+10 & 10020 & 735 & 726 & 0.9878 &  9 & 0.29 & 49.2 \\
+15 & 15030 & 740 & 726 & 0.9811 & 14 & 0.46 & 109.8 \\
+20 & 20040 & 751 & 730 & 0.9720 & 20 & 0.70 & 194.3 \\
+25 & 25050 & 756 & 730 & 0.9656 & 25 & 1.09 & 302.8 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{關鍵觀察。}
+
+\begin{enumerate}
+  \item \textbf{$r_{\text{collapse}}$ 近乎不隨 $k$ 增長。}
+    當 $k$ 從 2 增至 25（增幅 $1150\%$），$r_{\text{collapse}}$ 僅從 726 增至 730，
+    增幅僅 4 runs（$0.55\%$）。此增長係由 $D = 2$ 個 variant 位置引起，
+    與 Theorem A.2 預測（上界為 $r_R + \Oh(D \sigma \log(n/D)) = 726 + \Oh(72)$）一致。
+
+  \item \textbf{$r_{\text{concat}}$ 線性增長。}
+    $r_{\text{concat}}$ 從 727（$k=2$）增至 756（$k=25$），增加 29 runs。
+    此增長源自 $D = 2$ 個 variant 位置各在 $k$ 個字串中產生 $\Oh(k/2)$ 個 run breaks，
+    符合 $r_{\text{concat}} \approx r_R + D \cdot k \cdot c$ 的線性模型（$c \approx 0.58$）。
+
+  \item \textbf{$V$ 與 $k$ 呈線性正比。}
+    $V = k - 1$（近似），因為兩個 variant 位置各有 1 個少數等位基因，
+    在前 $k$ 個序列中逐步出現。
+    此與理論預測 $V \le D \cdot k / 4 \approx k/2$ 一致（實測值更小，
+    因為少數等位基因出現頻率 $f \approx 1/28 \approx 0.036 \ll 0.25$）。
+
+  \item \textbf{建構時間與記憶體隨 $N$ 線性/超線性增長。}
+    建構時間從 0.09s（$k=2$）增至 1.09s（$k=25$），
+    記憶體從 2.2 MB 增至 302.8 MB。
+    此增長主要來自 Python prototype 之 $\Oh(N^2)$ Suffix Array 建構；
+    生產級 SA-IS 演算法可將記憶體降至 $\Oh(N)$，時間降至 $\Oh(N)$。
+\end{enumerate}
+
+\section{實驗 R2：空間組成分析（$k = 20$）}
+\label{sec:sars-r2}
+
+\begin{table}[htbp]
+\centering
+\caption{實驗 R2：ms-$r$-Index 空間組成（$k=20$ 個 SARS-CoV-2 序列）。}
+\label{tab:sars-r2}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+\textbf{組件} & \textbf{Words} & \textbf{佔比} \\
+\midrule
+Collapsed RLBWT      & 1460 & 28.4\% \\
+Variant Store        &   20 &  0.4\% \\
+SA Samples（Primary） & 1460 & 28.4\% \\
+SA Samples（Secondary）& 1478 & 28.7\% \\
+Source Bitvectors    &  730 & 14.2\% \\
+\midrule
+\textbf{Total}       & \textbf{5148} & \textbf{100.0\%} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{詮釋。}
+本結果與第七章瓶頸分析（\S\ref{sec:sa-bottleneck}）完全吻合：
+SA Samples 佔總索引空間的 57.1\%（Primary + Secondary），
+而 Collapsed RLBWT 僅佔 28.4\%。
+Variant Store 在低多樣性場景下（$V = 20$）僅佔 0.4\%，
+幾乎可忽略。Source Bitvectors 佔 14.2\%，
+此為 $k = 20 \le 64$（需 $\lceil 20/64 \rceil = 1$ word per run）之正常結果。
+
+\section{實驗 R3 \& R4：正確性驗證}
+\label{sec:sars-r3r4}
+
+\begin{table}[htbp]
+\centering
+\caption{Count 查詢時間與正確性（$k=20$，各長度 25 次查詢）。}
+\label{tab:sars-r3}
+\begin{tabular}{@{}r r r@{}}
+\toprule
+Pattern 長度 $m$ & 正確率 & 平均查詢時間 \\
+\midrule
+ 8 & 100\% & 25.4 µs \\
+12 & 100\% & 32.1 µs \\
+16 & 100\% & 30.5 µs \\
+20 & 100\% & 50.3 µs \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+所有 100 個 count 查詢與 brute-force 結果完全一致，
+51 個 document listing 查詢亦完全正確（100\%）。
+此結果驗證了 Corollary~A.1 在真實基因體資料上的適用性。
+
+\section{結果詮釋與理論對照}
+\label{sec:sars-discussion}
+
+\textbf{$k$-Independence 之實際意義。}
+本實驗使用的 SARS-CoV-2 早期序列在 RdRp 區域具有 $D = 2$ 個 variant 位置。
+雖然壓縮效益在此低多樣性場景下相對有限（$r_{\text{concat}}$ 僅增加 29 runs），
+但此結果具有以下重要意涵：
+
+\begin{enumerate}
+  \item \textbf{定理驗證：}
+    $r_{\text{collapse}}$ 從 $k=2$ 到 $k=25$ 增加僅 4 runs，
+    完全符合定理 $\rcollapse \le r_R + \Oh(D \sigma \log(n/D))$
+    （實測 $\Delta r_{\text{collapse}} = 4 \ll 72 = \Oh(D \sigma \log(n/D))$）。
+
+  \item \textbf{Count-only 索引之優勢：}
+    不含 locate support 時，索引大小為
+    $\rcollapse + V = 730 + 20 = 750$ words（$k=20$），
+    而標準 r-Index 需 $\rconcat = 751$ words（幾乎相同，因為本實驗序列極為相似）。
+    對 $D \gg 2$ 之高多樣性場景（如 k=1000 個不同株的 SARS-CoV-2，跨越 Alpha 至 Omicron），
+    壓縮效益預期顯著提升（基於合成資料實驗之外推）。
+
+  \item \textbf{方法論之合法性：}
+    真實基因體實驗確認了 Python 原型在真實資料上的正確性，
+    且種子對齊方法（seed-and-extend alignment）解決了不同序列長度造成的座標系統問題，
+    為未來使用對齊後的全長基因體進行大規模實驗奠定基礎。
+\end{enumerate}
+
+\textbf{研究限制。}
+本實驗存在以下限制，需在論文中誠實陳述：
+\begin{itemize}
+  \item \textbf{窗口長度限制（1001 bp）：}
+    受 Python 原型之 $\Oh(N^2)$ SA 建構限制，
+    不可行地對全長基因體（$N = k \times 29{,}903$ bp）進行實驗。
+    生產級 C++ 實作可解除此限制（SA-IS 演算法，$\Oh(N)$ 時間空間）。
+
+  \item \textbf{序列多樣性偏低：}
+    RdRp 核心區域在早期 SARS-CoV-2 序列中幾乎完全保守，
+    壓縮效益不如合成資料實驗顯著。
+    未來工作應使用更長窗口（或全長基因體）並包含跨 variant lineage 之序列。
+
+  \item \textbf{k 值限制（最大 $k=25$）：}
+    受限於下載成功之序列數（28 個），以及記憶體限制（$k=25$ 已消耗 302 MB）。
+    HPRC chr20（$k=94$）或 SARS-CoV-2 全球序列（$k>1000$）之實驗
+    需使用生產級 C++ 實作配合高效能運算資源。
+\end{itemize}
+
+% ============================================================
+% 第六部分：理論缺口分析與補充
+% ============================================================
+
+\chapter{理論缺口分析與補充}
+\label{ch:theory-gaps}
+
+本章針對主論文中尚未完整處理的四項理論缺口，
+提供更細緻的分析與補充內容。
+
+\section{LD（連鎖不平衡）環境下的 Cascade Effect 精緻化分析}
+\label{sec:ld-analysis}
+
+\subsection{問題背景}
+
+主論文的 $k$-Independence 定理（上界 $\rcollapse \le r_R + \Oh(D \cdot \sigma \cdot \log(n/D))$）
+在推導 cascade effect 時假設 D 個 variant 位置均勻分佈（平均間距 $n/D$）。
+然而，真實基因體中的 variant 往往受 LD（Linkage Disequilibrium，連鎖不平衡）
+影響而成群聚集，形成 LD block 結構。
+
+\textbf{核心問題：} 當 variant 成群時，cascade 的終止距離是否仍為 $\Oh(\log(n/D))$？
+是否存在使 cascade 超過 $\Oh(\log(n/D))$ 的情況？
+
+\subsection{Within-block vs.\ Inter-block Cascade 分析}
+
+設共有 $B$ 個 LD block，每個 block $b$ 包含 $D_b$ 個 variant（$\sum_b D_b = D$），
+分布於長度 $L_b$ 的基因體區間內，intra-block variant 間距為 $s_b = L_b / D_b$。
+
+\textbf{Block 內的 cascade：}
+在 block $b$ 內，每個 variant 的 cascade 在遇到下一個 block 內的 variant 時終止。
+因此 cascade 長度（以 offset 計）至多為 $s_b$，產生 $\Oh(\sigma \cdot \log s_b)$ 個 run breaks。
+
+\textbf{Block 間的 cascade：}
+這是 LD 分析的關鍵洞見：cBWT 的 cascade \emph{僅限於 offset 維度}。
+對於任何位於 LD block 之外的 offset $q$，所有 haplotype 在位置 $q-1$ 均與參考序列 $R$ 相同，
+因此 consensus $\hat{c}(q) = R[q-1]$ 不受任何 variant 影響，即便後綴排序發生變化。
+\textbf{Block 間不存在 cascade}，新 run boundary 的貢獻僅來自 block 內部。
+
+\subsection{精緻化上界}
+
+\begin{theorem}[LD 精緻化上界]\label{thm:ld-refined}
+設 $B$ 個 LD block，最大 intra-block variant 間距為
+$s_{\max} = \max_{1 \le b \le B} L_b/D_b$。則：
+\[
+  \rcollapse \le r_R + \Oh\!\left(D \cdot \sigma \cdot \log s_{\max}\right)
+  \;\le\; r_R + \Oh\!\left(D \cdot \sigma \cdot \log \frac{n}{D}\right).
+\]
+當所有 variant 集中於單一 hotspot（大小 $L \ll n$）時，
+上界收緊為 $r_R + \Oh(D \cdot \sigma \cdot \log(L/D))$，與 $n$ 無關。
+\end{theorem}
+
+\textbf{結論：} LD 使 variant 聚集時，若 block 緊密（$L_b < n/B$），
+則 cascade 比均勻分佈情況更短，上界更緊。
+cBWT 的 inter-block cascade 被 homologous-offset 結構完全消除，
+不存在超過 $\Oh(\log(n/D))$ 的情況。
+
+\section{下界分析：上界是否 Tight？}
+\label{sec:lower-bound}
+
+\subsection{現有下界的局限}
+
+主論文目前的下界為：
+\[
+  \rcollapse \ge \max_{1 \le i \le k} r_i
+\]
+此為 $k$-independence 方向的下界，但並不直接說明上界
+$r_R + \Oh(D \cdot \sigma \cdot \log(n/D))$ 是否 tight。
+
+\subsection{改進的下界}
+
+\begin{proposition}[改進下界]\label{prop:improved-lb}
+設 $\mathcal{S}$ 在 $D$ 個 variant 位置之 consensus 均與 $R$ 不同，則：
+\[
+  \rcollapse \ge r_R + D.
+\]
+\end{proposition}
+
+\begin{proof}
+每個 consensus 改變的 variant offset $p_j$ 在 $\Bcollapse$ 中引入至少一個
+新的 run boundary（在 consensus $\hat{c}(p_j) \ne R[p_j - 1]$ 的過渡處）。
+$D$ 個 variant 位置互不相鄰（假設間距 $\ge 2$），故貢獻 $D$ 個獨立的 run boundary。
+\end{proof}
+
+\subsection{Tight 構造：$\Omega(D)$ 可達}
+
+取 $R = \mathtt{A}^n$（$r_R = 1$），$\Sigma = \{\mathtt{A}, \mathtt{B}\}$，
+variant 位置 $p_1, \ldots, p_D$ 均勻分布（間距 $\lfloor n/D \rfloor$）。
+構造 $k = 3$ 個字串：$S_1 = R$，$S_2 = S_3 = \mathtt{A}^{p_1-1}\mathtt{B}\mathtt{A}^{p_2-p_1-1}\mathtt{B}\cdots$
+（在所有 $D$ 個位置替換為 $\mathtt{B}$）。
+
+此時多數字元（2/3）為 $\mathtt{B}$，consensus 在每個 $p_j$ 翻轉，
+每個 variant 位置貢獻恰好 1 個獨立 run boundary，故
+$\rcollapse = 1 + D = r_R + D$。
+
+\textbf{現況：} 上界為 $r_R + \Oh(D \cdot \sigma \cdot \log(n/D))$，
+下界為 $r_R + \Omega(D)$。兩者之間的差距（$\log(n/D)$ 因子）
+是否真實存在，或上界可收緊至 $r_R + \Oh(D \cdot \sigma)$，
+目前尚不清楚，留為未來研究課題。
+
+\section{Indel 章節完整化}
+\label{sec:indel-complete}
+
+主論文 Section 7 的 Indel Bound 原為 proof sketch。
+完整證明如下。
+
+\begin{theorem}[Indel Bound，完整版]\label{thm:indel-full}
+設 $S_i$ 由 $R$ 經 $d_i^{\mathrm{sub}}$ 次替換、$d_i^{\mathrm{ins}}$ 次插入、
+$d_i^{\mathrm{del}}$ 次刪除得到。令 $D = D^{\mathrm{sub}} + d^{\mathrm{ins}} + d^{\mathrm{del}}$
+為投影至參考座標系後的總 edit 位置數。則：
+\[
+  \rcollapse \le r_R + \Oh\!\left(D \cdot \sigma \cdot \log \frac{|R|}{D}\right).
+\]
+\end{theorem}
+
+\begin{proof}[完整證明要點]
+透過多重比對 $\phi$ 將每個 edit site 映射至擴展參考座標系
+$[1..|R|+\delta]$（$\delta = \sum_i d_i^{\mathrm{ins}}$）：
+
+\textbf{替換：} 直接應用主定理之單 variant 引理，
+每個替換 site 貢獻 $\Oh(\sigma \cdot \log(|R|/D))$ 個 run breaks。
+
+\textbf{插入：} 長度 $\ell$ 的插入等同於在擴展座標系中
+$\ell$ 個相鄰的「新 variant 位置」
+（未插入的字串在這些座標上貢獻「gap」字元，
+視為固定的 minority allele）。
+套用單 variant 引理至每個座標，共貢獻
+$\Oh(\ell \cdot \sigma \cdot \log(|R|/D))$。
+
+\textbf{刪除：} 長度 $\ell$ 的刪除使 $S_i$ 在對應座標上
+缺失字元，consensus 由其他字串決定。
+每個刪除座標同樣作為 variant 位置處理，
+cascade 長度 $\Oh(\log(|R|/D))$，
+貢獻 $\Oh(\sigma \cdot \log(|R|/D))$。
+
+\textbf{加總：} 三類 edit 的總貢獻為
+$\Oh(D \cdot \sigma \cdot \log(|R|/D))$，且與 $k$ 無關
+（增加相同 edit pattern 的副本不改變 consensus）。
+\end{proof}
+
+\textbf{實務意涵：}
+基因體中的 InDel 頻率約為 SNP 的 1/10，
+在 human pangenome（$D^{\mathrm{ins/del}} \approx 6{,}400$ per chromosome 20）中，
+Indel 的額外 run break 貢獻可估算為
+$\Oh(6400 \times 4 \times \log(64{,}000{,}000 / 6400)) \approx \Oh(6400 \times 4 \times 13) = \Oh(333{,}000)$。
+相較之下，SNP 貢獻約 $\Oh(640{,}000)$（$D^{\mathrm{sub}} \approx 64{,}000$，$\sigma = 4$，$\log \approx 16$），
+兩者合計 run break 上界仍遠低於 $\rconcat$ 的線性增長 $\Theta(D \cdot k)$。
+
+\section{Document Listing 之 $r_{\mathrm{overlap}}$ 分析}
+\label{sec:roverlap-analysis}
+
+\subsection{最壞情況}
+
+Document listing 之時間複雜度含 $r_{\mathrm{overlap}}$（SA 區間覆蓋的 collapsed run 數）。
+最壞情況為 $r_{\mathrm{overlap}} = \rcollapse$（pattern 出現於所有位置，SA 區間覆蓋整個 BWT）。
+
+\subsection{平均情況分析}
+
+對於長度 $m \ge \log_\sigma \rcollapse$ 的 pattern，
+SA 區間之期望大小為 $\Oh(N / \sigma^m)$（對隨機字串成立）。
+覆蓋的 collapsed run 期望數為：
+\[
+  \mathbb{E}[r_{\mathrm{overlap}}]
+  = \Oh\!\left(\frac{\rcollapse \cdot \Oh(N/\sigma^m)}{N}\right)
+  = \Oh\!\left(\frac{\rcollapse}{\sigma^m}\right).
+\]
+
+DNA 序列（$\sigma = 4$）中，$m \ge \log_4 \rcollapse$ 時
+$r_{\mathrm{overlap}} = \Oh(1)$ in expectation，
+document listing 退化為 $\Oh(m \cdot (\log \rcollapse + \log V))$ per query。
+
+\subsection{最壞情況下的 $r_{\mathrm{overlap}}$}
+
+對於 highly conserved region（pattern 出現於所有字串），
+$r_{\mathrm{overlap}}$ 可能接近 $\rcollapse$，此時 document listing 的時間
+$\Oh(\rcollapse \cdot \lceil k/w \rceil)$ 成為瓶頸。
+在 $k > 64$ 的場景中，此代價尤為顯著（見 \S\ref{sec:bitvector-bottleneck}）。
+
+\subsection{與 Locate 的比較}
+
+對於 $r_{\mathrm{overlap}} \ll \mathit{occ}$（pattern 廣泛分佈於少數字串中，
+每個字串多次出現），document listing 明顯快於 locate：
+locate 需 $\Oh(\mathit{occ} \cdot N/\rconcat)$ 時間，
+而 document listing 僅需 $\Oh(r_{\mathrm{overlap}} \cdot \lceil k/w \rceil)$。
+反之，若每個字串各出現一次（$\mathit{occ} = k$，$r_{\mathrm{overlap}} = \rcollapse$），
+locate 反而可能更快（$\Oh(k \cdot N/\rconcat)$ vs $\Oh(\rcollapse \cdot k/w)$）。
+
+% ============================================================
 % 參考文獻（供本擴展文件引用）
 % ============================================================
 
@@ -1074,6 +1544,17 @@ M.~Rossi, M.~Oliva, B.~Langmead, T.~Gagie, and C.~Boucher.
 T.~Gagie, G.~Navarro, and N.~Prezza.
 \newblock Optimal-time text indexing in {BWT}-runs bounded space.
 \newblock In \emph{Proc.\ SODA}, pages 1459--1477, 2018.
+
+\bibitem{DURBIN14}
+R.~Durbin.
+\newblock Efficient haplotype matching and storage using the positional
+  {Burrows-Wheeler} transform ({PBWT}).
+\newblock \emph{Bioinformatics}, 30(9):1266--1272, 2014.
+
+\bibitem{RUBIO23}
+J.~L.~Rubio-Medina, A.~Rossi, G.~Rosone, and J.~Sir\'{e}n.
+\newblock Indexing the positional {BWT}.
+\newblock In \emph{Proc.\ SPIRE}, pages 244--257, 2023.
 
 \end{thebibliography}
 

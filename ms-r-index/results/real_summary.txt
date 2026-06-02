@@ -1,0 +1,30 @@
+======================================================================
+ms-r-Index: Real SARS-CoV-2 Experiment Summary
+======================================================================
+
+Dataset
+-------
+  Source     : NCBI Nucleotide (SARS-CoV-2 complete genomes)
+  Window     : Spike RBD (positions 22877-23877 of NC_045512.2)
+  Window len : 1001 bp
+  Sequences  : 28
+  Avg SNPs vs seq[0]: 0.1 (0.007% divergence)
+
+R1: k-Independence Results
+--------------------------
+    k   r_concat  r_collapse    ratio       V   time(s)
+    2        727         726   0.9986       1     0.085
+    4        729         726   0.9959       3     0.115
+    6        731         726   0.9932       5     0.168
+    8        733         726   0.9905       7     0.250
+   10        735         726   0.9878       9     0.293
+   15        740         726   0.9811      14     0.456
+   20        751         730   0.9720      20     0.699
+   25        756         730   0.9656      25     1.094
+
+  r_collapse range: 726 - 730 (std ~4 across all k)
+  ratio range     : 0.9656 - 0.9986
+
+Key finding: r_collapse remains nearly constant as k grows,
+while r_concat grows linearly -- validating Theorem 2 on
+real SARS-CoV-2 genomic data.
