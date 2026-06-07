@@ -26,7 +26,7 @@ Locate time: O(m * (log r_collapse + log V) + occ * N/r_concat * (...))
 
 import sys
 import random
-from typing import List, Tuple, Set, Dict
+from typing import List, Tuple, Set, Dict, Optional
 from dataclasses import dataclass, field
 from collections import Counter
 from bisect import bisect_left, bisect_right

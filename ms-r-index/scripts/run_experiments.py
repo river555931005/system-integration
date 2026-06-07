@@ -247,10 +247,22 @@ def experiment_length_scaling():
 # ============================================================
 
 def experiment_query_time():
-    """Measure count query time for different pattern lengths."""
+    """Relative count-query timing across pattern lengths (Python prototype).
+
+    WARNING (issue E3): these timings measure the Python *interpreter*
+    overhead of the prototype, NOT the asymptotic query cost of the index.
+    They are kept only to show the relative trend across pattern length m and
+    must not be cited as index performance. The representative end-to-end
+    timings (C++, count ~18 us, locate ~30-54 us/query at m=32, k up to 94)
+    are produced by bench/benchmark.cpp and reported in SUMMARY.md section 7.
+    Each output row is tagged accordingly so the CSV cannot be mistaken for
+    the C++ numbers.
+    """
     print("\n" + "=" * 80)
-    print("E5: Count Query Time Analysis")
+    print("E5: Count Query Time (Python prototype -- RELATIVE TREND ONLY)")
     print("=" * 80)
+    print("  NOTE: measures Python interpreter overhead, not index complexity.")
+    print("  For representative timings see bench/benchmark.cpp / SUMMARY.md sec 7.")
 
     results = []
     n = 300
@@ -287,6 +299,7 @@ def experiment_query_time():
             'm': m, 'num_queries': num_queries,
             'total_time_s': elapsed, 'avg_time_us': avg_time_us,
             'total_occurrences': total_count,
+            'measurement': 'python_interpreter_overhead_not_representative',
         }
         results.append(row)
         print(f"  m={m:>3}: {num_queries} queries in {elapsed:.4f}s "
@@ -373,6 +386,10 @@ def main():
     experiment_length_scaling()
     experiment_query_time()
     experiment_space_breakdown()
+
+    # E7: numerical verification of the core theoretical bound (issue E4)
+    from verify_bound import main as verify_bound_main
+    verify_bound_main()
 
     print("\n" + "=" * 80)
     print("All experiments completed. Results in: " + RESULTS_DIR)
