@@ -32,17 +32,27 @@ This research proposes the **ms-r-index**, a compressed full-text index for high
 
 ### 核心定理
 
-**Theorem 1 (Count Correctness)**:
-For all c ∈ Σ and all positions i:
+**Theorem 1 (Variant-Corrected Count Correctness)**:
+For all c ∈ Σ and all positions i, the rank on the *true* BWT is recovered from
+the *collapsed* BWT plus a variant correction:
 ```
-rank_c(B_proj, i) = rank_c(BWT(T), i)
+rank_c(BWT(T), i) = rank_c(B_collapse, i) + correction_c(i)
+
+correction_c(i) = |{j ≤ i : BWT[j]=c, B_collapse[j]≠c}|
+                - |{j ≤ i : B_collapse[j]=c, BWT[j]≠c}|
 ```
-Backward search on collapsed BWT with variant corrections produces identical count results.
+Because backward search uses only `rank_c` for pattern characters c ∈ Σ and the
+C-array is sentinel-invariant, the search intervals computed with
+variant-corrected rank are identical to those on the true BWT at every step.
+Hence count on the collapsed BWT with variant corrections is exact.
+(Note: `B_proj`, which collapses only sentinels, does **not** satisfy
+`rank_c(B_proj,i)=rank_c(BWT,i)` for c ∈ Σ — the correction term is essential.)
 
 **Theorem 2 (k-Independence)**:
-For k strings each obtainable from reference R by d substitutions:
+For k strings each obtainable from reference R by substitutions, with
+D = number of *distinct* variant positions, n = |R|, σ = |Σ|:
 ```
-r_collapse ≤ r_R + O(d · σ · log|R|)    (INDEPENDENT of k)
+r_collapse ≤ r_R + O(D · σ · log(n/D))    (INDEPENDENT of k)
 ```
 
 **Theorem 3 (Space)**:
@@ -63,9 +73,11 @@ Total index space: O(r_collapse + V) words, where V depends on variant frequency
 
 | Operation | Time |
 |-----------|------|
-| Count | O(m · log(N/r_collapse)) |
-| Locate | O(m · log(N/r_collapse) + occ · N/r_collapse) |
-| Document listing | O(m · log(N/r_collapse) + r_overlap) |
+| Count | O(m · (log r_collapse + log V)) |
+| Locate | O(m · (log r_collapse + log V) + walk + occ · log r) via phi⁻¹（toehold + φ⁻¹，消除 per-occurrence walk） |
+| Locate (Move) | O(1)-amortized LF per step (bounded forward scan, Goal 3) |
+| Document listing (exact) | O(m · (log r + log V) + ndoc · log k) via document-array wavelet tree (Goal 2) |
+| Document listing (superset) | O(m · (log r + log V) + r_overlap) run-level union (legacy) |
 
 ---
 
@@ -135,15 +147,22 @@ ms-r-index/
 │   ├── ms_r_index.hpp                     # Main data structure (v3)
 │   ├── merged_rlbwt.hpp                   # Collapsed RLBWT representation
 │   ├── ms_sa_samples.hpp                  # SA sampling strategies
-│   ├── source_bitvectors.hpp              # Cross-string source tracking
-│   └── ms_move_r.hpp                      # Move-r adaptation (placeholder)
+│   ├── ebwt.hpp                           # eBWT builder + build_from_bwt() input (Goal 1)
+│   ├── wavelet_tree.hpp                   # Document-array WT, exact doc listing (Goal 2)
+│   ├── move_structure.hpp                 # Move structure, O(1) LF-mapping (Goal 3)
+│   ├── phi_support.hpp                     # phi⁻¹ for r-index locate (toehold + φ⁻¹)
+│   ├── source_bitvectors.hpp              # Dynamic-width per-run sources, any k (k > 64)
+│   ├── suffix_array.hpp                   # Prefix-doubling SA, O(N log^2 N) (replaces naive)
+│   └── pfp.hpp                            # Prefix-Free Parsing front-end (repetition-aware)
 ├── test/
-│   └── test_correctness.cpp               # 10 test suites, 34 assertions
+│   ├── test_correctness.cpp               # 10 test suites, 34 assertions
+│   └── test_goals.cpp                     # Goal 1/2/3 verification, 18 assertions
 ├── scripts/
 │   ├── prototype.py                       # v1 prototype (projection)
 │   ├── prototype_v2.py                    # v2 prototype (collapse-BWT)
 │   ├── prototype_v3.py                    # v3 prototype (variant-corrected) ★
-│   ├── run_experiments.py                 # 6 experiments (E1-E6)
+│   ├── run_experiments.py                 # 6 experiments (E1-E6) + E7 bound verification
+│   ├── verify_bound.py                    # E7: numerical check of r_collapse ≤ r_ref + C·σD·log(n/D)
 │   └── plot_results.py                    # Matplotlib visualization
 ├── docs/
 │   └── ms_r_index_paper.tex               # LaTeX research paper
@@ -178,13 +197,35 @@ ms-r-index/
 
 ---
 
+## 已完成 / Completed (三目標, 2026-06-02)
+
+1. **eBWT 攝入 (Goal 1)**: `build_from_bwt()` 通用介面 + `ebwt.hpp` 真實 eBWT 建構器；
+   count 對 cyclic-naive 驗證，`r_collapse ≤ r_eBWT` 數值驗證（緩解 T7）。
+2. **精確 document listing (Goal 2)**: `wavelet_tree.hpp` 對 document array 的
+   range-distinct，精確等於 naive（修正 I5）。
+3. **O(1) LF-mapping (Goal 3)**: `move_structure.hpp` 帶 variant virtual split 的
+   Move structure + Nishimoto–Tabei balancing；Move-LF 全位置等於 lf_mapping，
+   forward scan 實測 < 4，intervals 維持 O(r+V)。
+
+## 大 k 與建構規模 / Large k & Construction (2026-06)
+
+- **k > 64 支援**: 動態寬度 source bitvectors（`source_bitvectors.hpp`）+ 單一共享 sentinel
+  建構，解除 k 上限；k ∈ {94,128,130,200} 全操作對 naive 精確驗證。
+- **SA 建構**: prefix-doubling（`suffix_array.hpp`）取代 naive O(N² log N)，可達數百萬 N。
+- **PFP 前端**: `pfp.hpp` 正確 parser（rolling hash + dictionary + parse），lossless 重建驗證，
+  重複資料字典飽和（\|D\| 9060 字元下 301 vs 隨機 1447）。
+- **PFP dictionary-only merge**: `pfp_build_sa()` + `build_via_pfp()`，只排序 dictionary suffixes
+  與 parse 即得 SA，對 ground-truth 2300 組 0 mismatch；建出的索引與 `build()` 完全一致。
+
 ## 未來方向 / Future Work
 
-1. **PFP 整合**: 使用 Prefix-Free Parsing 實現大規模 BWT 建構
-2. **Move-r 整合**: 實現 O(1) amortized LF-mapping
-3. **真實基因體實驗**: HPRC chr20 (k=94 haplotypes)
+1. **PFP external-memory streaming**: 將 dict-only merge 的輸出 streaming 化（不物化長度 N 陣列），
+   配合 succinct 結構，達真正 sublinear-space 的全基因組 BigBWT
+2. **succinct WT/bitvector**: 將參考用的顯式 prefix-sum 換成 succinct 結構，
+   並對重複性高的 document array 做 run-length 壓縮（降至接近 O(r·log k)）
+3. **真實基因體實驗**: HPRC chr20 (k=94 haplotypes)；k>64 已由動態寬度 source bitvectors 支援 (I3 已解)
 4. **SA sample 壓縮**: 研究差分編碼或 Elias-Fano 壓縮 secondary samples
-5. **嚴格理論證明**: 完善 r_collapse ≤ r_R + O(d) 的 tight bound 證明
+5. **嚴格理論證明**: 完善 r_collapse ≤ r_R + O(d) 的 tight bound 與 Theorem 3.12 (T7) 形式化
 
 ---
 
