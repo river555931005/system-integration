@@ -1,0 +1,25 @@
+# Build artifacts
+build/
+*.exe
+*.o
+*.obj
+
+# Third-party reference PDFs (not redistributable)
+references/
+
+# Downloaded genome data (regenerate via scripts/fetch_sarscov2.sh)
+data/
+
+# LaTeX build artifacts
+*.aux
+*.log
+*.out
+*.toc
+*.synctex.gz
+*.fls
+*.fdb_latexmk
+docs/*.pdf
+
+# Python
+__pycache__/
+*.pyc
