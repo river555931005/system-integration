@@ -23,6 +23,11 @@
 
 #include "merged_rlbwt.hpp"
 #include "ms_sa_samples.hpp"
+#include "wavelet_tree.hpp"
+#include "move_structure.hpp"
+#include "suffix_array.hpp"
+#include "phi_support.hpp"
+#include "pfp.hpp"
 
 #include <string>
 #include <vector>
@@ -99,6 +104,9 @@ public:
     /// Number of variant entries
     size_t size() const { return entries_.size(); }
 
+    /// Access the (sorted) variant entries (needed for Move virtual splits).
+    const std::vector<VariantEntry>& entries() const { return entries_; }
+
     /// Space in bytes (approximate)
     size_t space_bytes() const;
 
@@ -170,8 +178,9 @@ public:
      * @brief Build the ms-r-index from a collection of strings.
      *
      * v3 construction algorithm:
-     *   1. Concatenate with distinct sentinels
-     *   2. Build suffix array and BWT (naive O(N^2 log N) for correctness)
+     *   1. Concatenate with a single shared sentinel
+     *   2. Build suffix array via prefix doubling (O(N log^2 N) time, O(N)
+     *      space; see suffix_array.hpp) and derive the BWT
      *   3. Compute source labels and string boundaries
      *   4. Group BWT positions by offset within source strings (homology groups)
      *   5. Compute consensus character per group, identify variants
@@ -181,9 +190,69 @@ public:
      *   9. Build SA samples at collapsed + original run boundaries
      *  10. Build original C-array (from original BWT, not collapsed)
      *
+     * @note The homology grouping in step 4 groups BWT positions by their raw
+     *       offset within the source string (Definition 3.4 of the paper, which
+     *       is stated for EQUAL-LENGTH collections). For collections of unequal
+     *       length, a fixed offset names semantically unrelated positions across
+     *       strings, so collapse may merge non-homologous positions: this only
+     *       degrades the compression ratio r_collapse and never affects query
+     *       correctness (the variant correction store records every position
+     *       where collapsed != original regardless of grouping; cf. paper
+     *       Remark "Grouping granularity vs. correctness"). Use
+     *       equal_length_collection() to test whether the homology coordinate is
+     *       semantically meaningful for the built collection.
+     *
      * @param strings The string collection S = {S_1, ..., S_k}.
      */
     void build(const std::vector<std::string>& strings);
+
+    /**
+     * @brief Build the index using Prefix-Free Parsing for the suffix array.
+     *
+     * Identical result to build(), but the suffix array is produced by the PFP
+     * dictionary-only merge (pfp_build_sa): only the dictionary suffixes and the
+     * parse are sorted, never the N full-text suffixes. On repetitive
+     * collections the dictionary + parse are far smaller than the text, so this
+     * is the repetition-aware construction path toward genome scale.
+     *
+     * @param strings The string collection.
+     * @param w PFP window size.
+     * @param p PFP trigger modulus.
+     */
+    void build_via_pfp(const std::vector<std::string>& strings,
+                       uint32_t w = 4, uint32_t p = 20);
+
+    /**
+     * @brief Build the ms-r-index directly from a pre-computed BWT (Goal 1).
+     *
+     * This is the generic ingestion interface. It decouples the index from the
+     * internal naive suffix-array construction so the collapsed structure can be
+     * built on top of a theoretically-grounded BWT produced by an external tool
+     * (e.g. the eBWT from BigBWT / PFP, or RLPBWT output).
+     *
+     * The caller supplies, for every BWT position i (0..N-1):
+     *   - bwt[i]          : the BWT character (sentinels may be distinct;
+     *                       they are projected internally).
+     *   - source_array[i] : the source string that SA[i] belongs to.
+     *   - offsets[i]      : the offset of SA[i] within its source string
+     *                       (the homology coordinate; for the eBWT this is the
+     *                       rotation offset modulo the source length).
+     *   - sa[i]           : the suffix-array value at position i (absolute
+     *                       position in the conceptual concatenation), used for
+     *                       SA samples / locate.
+     *   - boundaries      : (start,end) half-open ranges of each source string
+     *                       in the concatenation coordinate system; used to map
+     *                       a text position back to a source id during locate.
+     *
+     * All position-indexed vectors must have length N = bwt.size(); `boundaries`
+     * has length k. Phases 4-10 run identically to build().
+     */
+    void build_from_bwt(const std::string& bwt,
+                        const std::vector<uint32_t>& source_array,
+                        const std::vector<uint64_t>& offsets,
+                        const std::vector<uint64_t>& sa,
+                        const std::vector<std::pair<uint64_t, uint64_t>>& boundaries,
+                        uint32_t k);
 
     /**
      * @brief Count occurrences of pattern P in the collection.
@@ -212,14 +281,28 @@ public:
     std::vector<LocateResult> locate(const std::string& pattern) const;
 
     /**
-     * @brief Document listing: which source strings contain pattern P?
+     * @brief Exact document listing: which source strings contain pattern P?
      *
-     * Collects source bitvectors from collapsed runs overlapping the SA range.
+     * Uses a wavelet tree over the document array DA[i] = source of SA position
+     * i. After backward search yields the SA interval [sp, ep], the answer is
+     * exactly the distinct values in DA[sp..ep]. EXACT (not a superset).
+     *
+     * Time: O(m * (log r + log V) + ndoc * log k).
      *
      * @param pattern The pattern to search for.
      * @return Set of source string indices containing P.
      */
     std::set<uint32_t> list_documents(const std::string& pattern) const;
+
+    /**
+     * @brief Document listing via run-level source bitvectors (legacy).
+     *
+     * Collects source bitvectors from collapsed runs overlapping the SA range.
+     * This is a SUPERSET of the true answer (a run may span sources not present
+     * within [sp, ep]); kept for comparison against the exact wavelet-tree
+     * method. Use list_documents() for exact results.
+     */
+    std::set<uint32_t> list_documents_run_superset(const std::string& pattern) const;
 
     /**
      * @brief Get index statistics.
@@ -235,8 +318,34 @@ public:
     /// Access the SA samples
     const MsSASamples& sa_samples() const { return sa_samples_; }
 
+    /// Access the Move structure (O(1) LF-mapping).
+    const MoveStructure& move_structure() const { return move_; }
+
+    /// Access the phi^{-1} support used by locate.
+    const PhiInverse& phi_inverse() const { return phi_inv_; }
+
+    /**
+     * @brief Locate using the Move structure for LF-mapping (Goal 3).
+     *
+     * Identical results to locate(), but each LF step is an O(1) Move query
+     * (bounded forward scan) instead of a binary-search rank. Used to
+     * demonstrate the O(1)-amortized LF-mapping end to end.
+     */
+    std::vector<LocateResult> locate_via_move(const std::string& pattern) const;
+
     /// Number of strings
     uint32_t num_strings() const { return k_; }
+
+    /**
+     * @brief Whether all source strings have equal length.
+     *
+     * The offset-based homology grouping (Definition 3.4) is only semantically
+     * meaningful for equal-length collections. When this returns false, the
+     * index is still CORRECT for count/locate/listing, but r_collapse may not
+     * reflect true homology and the k-independence bound (Theorem 3.6) does not
+     * apply. See the build() note.
+     */
+    bool equal_length_collection() const { return equal_length_; }
 
     /// Total text length (including sentinels)
     uint64_t total_length() const { return total_length_; }
@@ -285,16 +394,48 @@ private:
     MergedRLBWT collapsed_rlbwt_;            ///< Collapsed RLBWT (v3)
     VariantCorrectionStore variant_store_;    ///< Variant entries for correction
     MsSASamples sa_samples_;                 ///< SA samples at run boundaries
+    WaveletTree doc_wt_;                     ///< Document array WT (exact doc listing)
+    MoveStructure move_;                     ///< Move structure (O(1) LF-mapping)
+    PhiInverse phi_inv_;                      ///< phi^{-1} for r-index locate
     std::unordered_map<uint8_t, uint64_t> c_array_orig_; ///< Original C-array
+    std::vector<std::pair<uint64_t, uint64_t>> boundaries_; ///< (start,end) of each source
     uint32_t k_ = 0;
     uint64_t total_length_ = 0;
     size_t r_concat_ = 0;
+    bool equal_length_ = false;             ///< All sources equal length? (Def 3.4 / I8)
+
+    /**
+     * @brief Map an absolute text position to the source string that owns it.
+     *        Uses boundaries_ (sorted, non-overlapping) via binary search.
+     *        Fixes the locate source_id bug (ISSUES I1): the source must be
+     *        derived from SA[i] = sample.sa_value + steps, not from the sample's
+     *        own source (which is SA[j] after the LF-walk).
+     */
+    uint32_t source_of_position(uint64_t text_pos) const;
+
+    /**
+     * @brief Compute SA[i] by walking LF until a sampled row is reached.
+     *        This is the locate "toehold": one walk yields a single SA value
+     *        from which phi^{-1} derives the rest of the interval.
+     */
+    uint64_t toehold_sa(uint64_t i) const;
 
     /**
      * @brief Backward search on collapsed BWT with corrected rank.
      * @return (sp, ep) interval in SA, or (1, 0) if pattern not found.
      */
     std::pair<uint64_t, uint64_t> backward_search(const std::string& pattern) const;
+
+    /// Concatenate strings with shared sentinels; fills boundaries.
+    static std::string make_text(
+        const std::vector<std::string>& strings,
+        std::vector<std::pair<uint64_t, uint64_t>>& boundaries);
+
+    /// Derive BWT/source/offsets from (text, sa) and build the index.
+    void build_indexed(const std::string& text,
+                       const std::vector<uint64_t>& sa,
+                       const std::vector<std::pair<uint64_t, uint64_t>>& boundaries,
+                       uint32_t k);
 };
 
 // ============================================================
@@ -394,57 +535,123 @@ inline size_t VariantCorrectionStore::bisect_left(uint64_t i) const {
 // MsRIndex Implementation
 // ============================================================
 
-inline void MsRIndex::build(const std::vector<std::string>& strings) {
-    k_ = static_cast<uint32_t>(strings.size());
-    assert(k_ > 0 && k_ <= MAX_INLINE_STRINGS);
-
-    // Phase 1: Concatenate with distinct sentinels
+// Concatenate the collection with a SINGLE shared sentinel byte. Distinct
+// per-string sentinels cannot be encoded in one byte once k exceeds ~31 (they
+// collide with the control-char range and then with the alphabet). A single
+// sentinel value (SENTINEL_PROJ) with the STANDARD suffix order (comparing past
+// sentinels, with an implicit smallest end-of-text) is k-independent and --
+// crucially -- LF-consistent, so both count and locate are correct. Patterns
+// never contain a sentinel, so occurrences stay confined within individual
+// strings (count/listing semantics unchanged).
+inline std::string MsRIndex::make_text(
+    const std::vector<std::string>& strings,
+    std::vector<std::pair<uint64_t, uint64_t>>& boundaries) {
     std::string text;
-    std::vector<std::pair<uint64_t, uint64_t>> boundaries; // (start, end) for each string
-    std::vector<uint64_t> string_lengths; // length of each string (excluding sentinel)
+    boundaries.clear();
     uint64_t pos = 0;
-    for (uint32_t i = 0; i < k_; ++i) {
+    for (const auto& s : strings) {
         uint64_t start = pos;
-        text += strings[i];
-        text += static_cast<char>(SENTINEL_PROJ + i); // Distinct sentinels
-        pos += strings[i].size() + 1;
+        text += s;
+        text += static_cast<char>(SENTINEL_PROJ);
+        pos += s.size() + 1;
         boundaries.emplace_back(start, pos);
-        string_lengths.push_back(strings[i].size() + 1); // include sentinel
     }
-    total_length_ = text.size();
+    return text;
+}
 
-    // Phase 2: Build suffix array (naive sort for correctness)
-    std::vector<uint64_t> sa(total_length_);
-    std::iota(sa.begin(), sa.end(), 0);
-    std::sort(sa.begin(), sa.end(), [&](uint64_t a, uint64_t b) {
-        for (uint64_t i = 0; i < total_length_; ++i) {
-            uint64_t ca = (a + i < total_length_) ?
-                static_cast<uint8_t>(text[a + i]) : 0;
-            uint64_t cb = (b + i < total_length_) ?
-                static_cast<uint8_t>(text[b + i]) : 0;
-            if (ca != cb) return ca < cb;
-        }
-        return false;
-    });
+// Phase 3+: from a text and its suffix array, derive BWT / source / homology
+// offsets and delegate to the generic build_from_bwt() ingestion path. Shared by
+// build() (prefix-doubling SA) and build_via_pfp() (PFP-merge SA).
+inline void MsRIndex::build_indexed(
+    const std::string& text,
+    const std::vector<uint64_t>& sa,
+    const std::vector<std::pair<uint64_t, uint64_t>>& boundaries,
+    uint32_t k) {
+    uint64_t N = text.size();
+    std::string bwt(N, '\0');
+    std::vector<uint32_t> source_array(N);
+    std::vector<uint64_t> offsets(N);
 
-    // Phase 3: Build BWT and source labels
-    std::string bwt(total_length_, '\0');
-    std::vector<uint32_t> source_array(total_length_);
+    for (uint64_t i = 0; i < N; ++i) {
+        bwt[i] = text[(sa[i] + N - 1) % N]; // BWT[i] = T[SA[i] - 1] (wraparound)
 
-    for (uint64_t i = 0; i < total_length_; ++i) {
-        // BWT[i] = T[SA[i] - 1] (with wraparound)
-        bwt[i] = text[(sa[i] + total_length_ - 1) % total_length_];
-
-        // Source label: which string does SA[i] belong to?
-        for (uint32_t j = 0; j < k_; ++j) {
+        uint32_t src = 0;
+        for (uint32_t j = 0; j < k; ++j) {
             if (sa[i] >= boundaries[j].first && sa[i] < boundaries[j].second) {
-                source_array[i] = j;
+                src = j;
                 break;
             }
         }
+        source_array[i] = src;
+        offsets[i] = sa[i] - boundaries[src].first; // homology coordinate
     }
 
-    // Project sentinels in BWT
+    build_from_bwt(bwt, source_array, offsets, sa, boundaries, k);
+}
+
+inline void MsRIndex::build(const std::vector<std::string>& strings) {
+    uint32_t k = static_cast<uint32_t>(strings.size());
+    assert(k > 0 && k <= MAX_SUPPORTED_STRINGS);
+
+    std::vector<std::pair<uint64_t, uint64_t>> boundaries;
+    std::string text = make_text(strings, boundaries);
+
+    // Suffix array via prefix doubling, O(N log^2 N) / O(N) space.
+    std::vector<uint64_t> sa = build_suffix_array(text);
+
+    build_indexed(text, sa, boundaries, k);
+}
+
+inline void MsRIndex::build_via_pfp(const std::vector<std::string>& strings,
+                                    uint32_t w, uint32_t p) {
+    uint32_t k = static_cast<uint32_t>(strings.size());
+    assert(k > 0 && k <= MAX_SUPPORTED_STRINGS);
+
+    std::vector<std::pair<uint64_t, uint64_t>> boundaries;
+    std::string text = make_text(strings, boundaries);
+
+    // Suffix array via the PFP dictionary-only merge: sorts only the dictionary
+    // suffixes and the parse, not the N full-text suffixes. Identical result to
+    // build_suffix_array(text) (verified), so the index is identical to build().
+    std::vector<uint64_t> sa = pfp_build_sa(text, w, p);
+
+    build_indexed(text, sa, boundaries, k);
+}
+
+inline void MsRIndex::build_from_bwt(
+    const std::string& bwt,
+    const std::vector<uint32_t>& source_array,
+    const std::vector<uint64_t>& offsets,
+    const std::vector<uint64_t>& sa,
+    const std::vector<std::pair<uint64_t, uint64_t>>& boundaries,
+    uint32_t k)
+{
+    k_ = k;
+    assert(k_ > 0 && k_ <= MAX_SUPPORTED_STRINGS);
+    total_length_ = bwt.size();
+    boundaries_ = boundaries;
+
+    // I8: detect whether all sources are equal length. The offset-based
+    // homology grouping (Phase 6) is only semantically meaningful in that case
+    // (Definition 3.4). Unequal lengths remain CORRECT but may collapse
+    // non-homologous positions, so we record the flag and expose it via
+    // equal_length_collection() rather than silently assuming equal length.
+    equal_length_ = true;
+    if (!boundaries.empty()) {
+        const uint64_t len0 = boundaries[0].second - boundaries[0].first;
+        for (const auto& b : boundaries) {
+            if (b.second - b.first != len0) { equal_length_ = false; break; }
+        }
+    }
+
+    assert(source_array.size() == total_length_);
+    assert(offsets.size() == total_length_);
+    assert(sa.size() == total_length_);
+    assert(boundaries.size() == k_);
+
+    // Project sentinels in BWT (distinct sentinels -> unified SENTINEL_PROJ).
+    // This makes the path agnostic to whether the input is a concatenation BWT
+    // (distinct sentinels) or an eBWT (single/no sentinel).
     std::string bwt_proj(total_length_, '\0');
     for (uint64_t i = 0; i < total_length_; ++i) {
         bwt_proj[i] = static_cast<char>(project_char(static_cast<uint8_t>(bwt[i])));
@@ -485,15 +692,15 @@ inline void MsRIndex::build(const std::vector<std::string>& strings) {
 
     // Phase 6: Group BWT positions by offset within source strings (homology groups)
     // Two SA positions i,j are in the same homology group if they have the same
-    // offset within their respective source strings.
-    //
-    // For variable-length strings: offset = SA[bwt_pos] - boundaries[source].first
-    // Group by offset.
+    // offset within their respective source strings. The offset (homology
+    // coordinate) is supplied by the caller; for the concatenation BWT it is
+    // SA[i] - boundaries[source].first, for the eBWT it is the rotation offset.
+    // NOTE (I8): this raw-offset grouping is homology-meaningful only when all
+    // sources are equal length (equal_length_); otherwise it stays correct but
+    // may merge non-homologous offsets. See build() doc.
     std::map<uint64_t, std::vector<uint64_t>> homology_groups;
     for (uint64_t i = 0; i < total_length_; ++i) {
-        uint32_t src = source_array[i];
-        uint64_t offset = sa[i] - boundaries[src].first;
-        homology_groups[offset].push_back(i);
+        homology_groups[offsets[i]].push_back(i);
     }
 
     // Phase 7: For each homology group, compute consensus character.
@@ -576,6 +783,42 @@ inline void MsRIndex::build(const std::vector<std::string>& strings) {
     }
     sa_samples_.add_secondary(orig_starts, orig_lengths, sa, source_array,
                               orig_starts.size());
+
+    // Phase 10.5: Anchor-sample every string-start row (offset 0). These are
+    // exactly the rows with BWT = sentinel, whose LF is ill-defined under a
+    // shared sentinel; sampling them makes the locate walk halt on arrival.
+    {
+        std::vector<uint64_t> anchors;
+        for (uint64_t i = 0; i < total_length_; ++i) {
+            if (offsets[i] == 0) anchors.push_back(i);
+        }
+        sa_samples_.add_anchors(anchors, sa, source_array);
+    }
+
+    // Phase 11: Build the document-array wavelet tree for exact document
+    // listing. DA[i] = source_array[i] (the source of SA position i), so the
+    // distinct values in DA[sp..ep] are exactly the documents containing P.
+    doc_wt_.build(source_array, k_);
+
+    // Phase 12: Build the Move structure for O(1) LF-mapping. Cut points are
+    // the collapsed run starts together with each variant position split out as
+    // a singleton (p and p+1), so the corrected LF is affine within each
+    // interval. The image LF(start) is computed with the fully-built index.
+    {
+        std::vector<uint64_t> cuts;
+        for (const auto& r : collapsed_rlbwt_.runs()) cuts.push_back(r.start_pos);
+        for (const auto& v : variant_store_.entries()) {
+            cuts.push_back(v.pos);
+            if (v.pos + 1 < total_length_) cuts.push_back(v.pos + 1);
+        }
+        move_.build(total_length_, std::move(cuts),
+                    [this](uint64_t p) { return this->lf_mapping(p); }, 4);
+    }
+
+    // Phase 13: Build phi^{-1} from the full SA for r-index style locate. It
+    // turns the per-occurrence LF walk into a single toehold walk plus one
+    // predecessor query per additional occurrence (O(walk + occ*log r)).
+    phi_inv_.build(sa);
 }
 
 inline uint64_t MsRIndex::corrected_rank(uint8_t c, uint64_t i) const {
@@ -605,6 +848,27 @@ inline uint8_t MsRIndex::original_char_at(uint64_t i) const {
 inline uint64_t MsRIndex::lf_mapping(uint64_t i) const {
     uint8_t c = original_char_at(i);
     return c_value(c) + corrected_rank(c, i);
+}
+
+inline uint32_t MsRIndex::source_of_position(uint64_t text_pos) const {
+    // boundaries_ is sorted by start and non-overlapping; find the last range
+    // whose start <= text_pos via binary search, then check containment.
+    auto it = std::upper_bound(
+        boundaries_.begin(), boundaries_.end(), text_pos,
+        [](uint64_t p, const std::pair<uint64_t, uint64_t>& b) { return p < b.first; });
+    if (it != boundaries_.begin()) {
+        --it;
+        if (text_pos >= it->first && text_pos < it->second) {
+            return static_cast<uint32_t>(it - boundaries_.begin());
+        }
+    }
+    // Fallback (should not happen for valid positions): linear scan.
+    for (uint32_t j = 0; j < boundaries_.size(); ++j) {
+        if (text_pos >= boundaries_[j].first && text_pos < boundaries_[j].second) {
+            return j;
+        }
+    }
+    return 0;
 }
 
 inline std::pair<uint64_t, uint64_t>
@@ -650,6 +914,23 @@ inline uint64_t MsRIndex::count(const std::string& pattern) const {
     return ep - sp + 1;
 }
 
+inline uint64_t MsRIndex::toehold_sa(uint64_t i) const {
+    uint64_t j = i;
+    uint64_t steps = 0;
+    // Walk via LF until we hit a sampled position.
+    while (!sa_samples_.is_sampled(j)) {
+        j = lf_mapping(j);
+        ++steps;
+        if (steps > total_length_) {
+            throw std::runtime_error("LF-walk exceeded text length");
+        }
+    }
+    const auto& sample = sa_samples_.get(j);
+    // LF-walk from i took `steps` steps to reach j, so SA[j] = SA[i] - steps
+    // (mod N), i.e. SA[i] = SA[j] + steps.
+    return (sample.sa_value + steps) % total_length_;
+}
+
 inline std::vector<LocateResult>
 MsRIndex::locate(const std::string& pattern) const {
     if (pattern.empty()) return {};
@@ -660,23 +941,48 @@ MsRIndex::locate(const std::string& pattern) const {
     std::vector<LocateResult> results;
     results.reserve(ep - sp + 1);
 
+    // r-index locate: walk LF ONCE to obtain the toehold SA[sp], then derive the
+    // remaining occurrences SA[sp+1], ..., SA[ep] with phi^{-1}. This replaces
+    // the old per-occurrence LF walk (O(occ * walk)) with O(walk + occ * log r).
+    // ISSUES I1: the source is derived from each SA value via boundaries, not
+    // from the sample reached by the walk.
+    uint64_t cur = toehold_sa(sp);
+    for (uint64_t i = sp; ; ++i) {
+        results.push_back({cur, source_of_position(cur)});
+        if (i == ep) break;
+        cur = phi_inv_.query(cur); // SA[i] -> SA[i+1]
+    }
+
+    std::sort(results.begin(), results.end());
+    return results;
+}
+
+inline std::vector<LocateResult>
+MsRIndex::locate_via_move(const std::string& pattern) const {
+    if (pattern.empty()) return {};
+
+    auto [sp, ep] = backward_search(pattern);
+    if (sp > ep) return {};
+
+    std::vector<LocateResult> results;
+    results.reserve(ep - sp + 1);
+
     for (uint64_t i = sp; i <= ep; ++i) {
-        uint64_t j = i;
+        MoveState st = move_.start_state(i);
         uint64_t steps = 0;
 
-        // Walk via LF until we hit a sampled position
-        while (!sa_samples_.is_sampled(j)) {
-            j = lf_mapping(j);
+        // Walk via Move (O(1) LF per step) until a sampled position is reached.
+        while (!sa_samples_.is_sampled(st.pos)) {
+            st = move_.move(st);
             ++steps;
             if (steps > total_length_) {
-                throw std::runtime_error("LF-walk exceeded text length");
+                throw std::runtime_error("Move LF-walk exceeded text length");
             }
         }
 
-        const auto& sample = sa_samples_.get(j);
+        const auto& sample = sa_samples_.get(st.pos);
         uint64_t position = (sample.sa_value + steps) % total_length_;
-        uint32_t source_id = sample.source_id;
-
+        uint32_t source_id = source_of_position(position);
         results.push_back({position, source_id});
     }
 
@@ -686,6 +992,19 @@ MsRIndex::locate(const std::string& pattern) const {
 
 inline std::set<uint32_t>
 MsRIndex::list_documents(const std::string& pattern) const {
+    if (pattern.empty()) return {};
+
+    auto [sp, ep] = backward_search(pattern);
+    if (sp > ep) return {};
+
+    // Exact: distinct values of the document array over the SA interval [sp,ep].
+    std::set<uint32_t> doc_set;
+    doc_wt_.range_distinct(sp, ep + 1, doc_set);
+    return doc_set;
+}
+
+inline std::set<uint32_t>
+MsRIndex::list_documents_run_superset(const std::string& pattern) const {
     if (pattern.empty()) return {};
 
     auto [sp, ep] = backward_search(pattern);
@@ -702,13 +1021,8 @@ MsRIndex::list_documents(const std::string& pattern) const {
         if (run_end < sp) continue;
         if (run_start > ep) break;
 
-        // This run overlaps [sp, ep]. Extract sources.
-        uint64_t sources = runs[i].sources;
-        for (uint32_t j = 0; j < k_; ++j) {
-            if ((sources >> j) & 1ULL) {
-                doc_set.insert(j);
-            }
-        }
+        // This run overlaps [sp, ep]. Extract sources (dynamic-width, any k).
+        collapsed_rlbwt_.for_each_source(i, [&](uint32_t j) { doc_set.insert(j); });
     }
 
     return doc_set;
@@ -727,10 +1041,12 @@ inline MsRIndexStats MsRIndex::stats() const {
 
     // Approximate space calculation
     s.space_bytes =
-        s.r_collapse * sizeof(MergedRun) +       // Collapsed RLBWT
-        variant_store_.space_bytes() +             // Variant store
-        sa_samples_.space_bytes() +                // SA samples
-        s.r_collapse * sizeof(uint64_t);           // Run starts for binary search
+        s.r_collapse * sizeof(MergedRun) +              // Collapsed RLBWT runs
+        collapsed_rlbwt_.source_bits().space_bytes() +  // Source bitvectors O(r*k/w)
+        variant_store_.space_bytes() +                  // Variant store
+        sa_samples_.space_bytes() +                     // SA samples
+        phi_inv_.space_bytes() +                        // phi^{-1} breakpoints O(r)
+        s.r_collapse * sizeof(uint64_t);                // Run starts for binary search
 
     return s;
 }
