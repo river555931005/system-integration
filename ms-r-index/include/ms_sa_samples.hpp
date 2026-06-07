@@ -76,6 +76,25 @@ public:
         size_t r_concat);
 
     /**
+     * @brief Force-sample a set of BWT rows (anchors), with their true SA.
+     *
+     * Used to sample every string-start row (offset 0). Those rows have
+     * BWT[i] = sentinel, and with a single shared sentinel their LF is not
+     * uniquely determined by rank (all sentinels share one symbol). Sampling
+     * them guarantees a locate walk STOPS on arrival and never takes the
+     * ill-defined LF step out of a sentinel row.
+     */
+    void add_anchors(const std::vector<uint64_t>& rows,
+                     const std::vector<uint64_t>& sa,
+                     const std::vector<uint32_t>& source_array) {
+        for (uint64_t i : rows) {
+            if (i < sa.size() && samples_.find(i) == samples_.end()) {
+                samples_[i] = SASample(sa[i], source_array[i]);
+            }
+        }
+    }
+
+    /**
      * @brief Check if position i has a sample.
      */
     bool is_sampled(uint64_t i) const {

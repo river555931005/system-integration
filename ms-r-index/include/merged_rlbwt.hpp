@@ -16,24 +16,23 @@
  *   - source bitvector b in {0,1}^k (which strings contribute)
  */
 
+#include "source_bitvectors.hpp"
+
 #include <cstdint>
 #include <vector>
 #include <string>
 #include <algorithm>
 #include <cassert>
-#include <bitset>
 #include <numeric>
 #include <set>
 #include <unordered_map>
-#ifdef _MSC_VER
-#include <intrin.h>
-#endif
 
 namespace msridx {
 
-/// Maximum number of strings supported with inline bitvectors.
-/// For k > 64, use the DynamicSourceBitvector variant.
-constexpr size_t MAX_INLINE_STRINGS = 64;
+/// Maximum number of strings supported. With dynamic-width source bitvectors
+/// (source_bitvectors.hpp) this is only a sanity bound, NOT a hardware limit:
+/// k may exceed 64 (e.g. HPRC chr20 has k = 94, full pangenomes thousands).
+constexpr uint32_t MAX_SUPPORTED_STRINGS = 1u << 24; // ~16.7M haplotypes
 
 /// Sentinel character used in projection BWT
 constexpr uint8_t SENTINEL_PROJ = 0x01;
@@ -49,41 +48,21 @@ struct OriginalRun {
 
 /**
  * @brief A collapsed run in the v3 collapsed BWT.
+ *
+ * Source membership (which strings contribute to this run) is stored separately
+ * in the flat SourceBitvectors of the owning MergedRLBWT, indexed by run id, so
+ * that arbitrary k (> 64) is supported. Query it via the MergedRLBWT accessors
+ * run_has_source() / run_source_count() / for_each_source().
  */
 struct MergedRun {
     uint8_t character;    ///< Collapsed (consensus) character
     uint64_t length;      ///< Total run length
     uint64_t start_pos;   ///< Start position in collapsed BWT (0-indexed)
 
-    /// Source bitvector: bit j is set iff string j contributes to this run.
-    /// For k <= 64, stored inline as uint64_t.
-    uint64_t sources;
+    MergedRun() : character(0), length(0), start_pos(0) {}
 
-    MergedRun() : character(0), length(0), start_pos(0), sources(0) {}
-
-    MergedRun(uint8_t c, uint64_t len, uint64_t pos, uint64_t src)
-        : character(c), length(len), start_pos(pos), sources(src) {}
-
-    /// Check if source j contributes to this run
-    bool has_source(uint32_t j) const {
-        assert(j < MAX_INLINE_STRINGS);
-        return (sources >> j) & 1ULL;
-    }
-
-    /// Add source j to this run
-    void add_source(uint32_t j) {
-        assert(j < MAX_INLINE_STRINGS);
-        sources |= (1ULL << j);
-    }
-
-    /// Number of contributing sources
-    uint32_t source_count() const {
-#ifdef _MSC_VER
-        return static_cast<uint32_t>(__popcnt64(sources));
-#else
-        return __builtin_popcountll(sources);
-#endif
-    }
+    MergedRun(uint8_t c, uint64_t len, uint64_t pos)
+        : character(c), length(len), start_pos(pos) {}
 };
 
 /**
@@ -148,6 +127,25 @@ public:
     /// Access all collapsed runs
     const std::vector<MergedRun>& runs() const { return runs_; }
 
+    /// Access the flat per-run source bitvectors (dynamic-width, any k).
+    const SourceBitvectors& source_bits() const { return source_bits_; }
+
+    /// Whether source j contributes to run.
+    bool run_has_source(size_t run, uint32_t j) const {
+        return source_bits_.test(run, j);
+    }
+
+    /// Number of sources contributing to run.
+    uint32_t run_source_count(size_t run) const {
+        return source_bits_.popcount(run);
+    }
+
+    /// Invoke f(j) for each source j contributing to run.
+    template <class F>
+    void for_each_source(size_t run, F&& f) const {
+        source_bits_.for_each(run, std::forward<F>(f));
+    }
+
     /**
      * @brief rank_c(collapsed_bwt, i): count occurrences of c in collapsed BWT[0..i-1].
      *
@@ -171,11 +169,28 @@ private:
     std::vector<uint64_t> run_starts_;         ///< Prefix sums of run lengths
     std::unordered_map<uint8_t, std::vector<uint64_t>> char_prefix_sums_;
         ///< For each character c, prefix_sums_[c][j] = total c's in runs [0..j-1]
+    SourceBitvectors source_bits_;             ///< Per-run source bitvectors
     uint64_t total_length_ = 0;
     uint32_t k_ = 0;
 
     /// Build prefix sums for rank queries
     void build_rank_support();
+
+    /// Fill source_bits_ from per-position source labels, given runs_ already
+    /// populated with (start_pos, length). O(N + r) via an incremental run
+    /// pointer. Supports arbitrary k.
+    void fill_source_bits(const std::vector<uint32_t>& source_labels) {
+        source_bits_.init(runs_.size(), k_);
+        if (source_labels.empty() || runs_.empty()) return;
+        size_t run_idx = 0;
+        for (size_t i = 0; i < source_labels.size(); ++i) {
+            while (run_idx + 1 < runs_.size() &&
+                   i >= runs_[run_idx].start_pos + runs_[run_idx].length) {
+                ++run_idx;
+            }
+            source_bits_.set(run_idx, source_labels[i]);
+        }
+    }
 };
 
 // ============================================================
@@ -192,42 +207,34 @@ inline void MergedRLBWT::build_from_bwt(
     total_length_ = collapsed_bwt.size();
 
     if (collapsed_bwt.empty()) {
+        source_bits_.init(0, k_);
         return;
     }
 
-    // Run-length encode the collapsed BWT
+    // Run-length encode the collapsed BWT (character/length/start only).
     uint8_t cur_char = static_cast<uint8_t>(collapsed_bwt[0]);
     uint64_t cur_len = 1;
-    uint64_t cur_sources = 0;
-    if (!source_labels.empty()) {
-        cur_sources |= (1ULL << source_labels[0]);
-    }
 
     for (size_t i = 1; i < collapsed_bwt.size(); ++i) {
         uint8_t c = static_cast<uint8_t>(collapsed_bwt[i]);
         if (c == cur_char) {
             cur_len++;
-            if (i < source_labels.size()) {
-                cur_sources |= (1ULL << source_labels[i]);
-            }
         } else {
             uint64_t start = runs_.empty() ? 0 :
                 runs_.back().start_pos + runs_.back().length;
-            runs_.emplace_back(cur_char, cur_len, start, cur_sources);
-
+            runs_.emplace_back(cur_char, cur_len, start);
             cur_char = c;
             cur_len = 1;
-            cur_sources = 0;
-            if (i < source_labels.size()) {
-                cur_sources |= (1ULL << source_labels[i]);
-            }
         }
     }
 
     // Emit last run
     uint64_t start = runs_.empty() ? 0 :
         runs_.back().start_pos + runs_.back().length;
-    runs_.emplace_back(cur_char, cur_len, start, cur_sources);
+    runs_.emplace_back(cur_char, cur_len, start);
+
+    // Fill per-run source bitvectors (dynamic-width, supports k > 64).
+    fill_source_bits(source_labels);
 
     build_rank_support();
 }
@@ -242,23 +249,15 @@ inline void MergedRLBWT::build(
 
     if (original_runs.empty()) {
         total_length_ = 0;
+        source_bits_.init(0, k_);
         return;
     }
 
-    // Phase 1: Merge runs via projection (legacy path, used for
-    // building before collapse is available)
+    // Phase 1: Merge runs via projection (legacy path). Build character/length/
+    // start only; source membership is filled afterwards (supports k > 64).
     uint8_t cur_char = project_char(original_runs[0].character);
     uint64_t cur_len = original_runs[0].length;
-    uint64_t cur_sources = 0;
-    uint64_t bwt_pos = 0;
-
-    // Collect sources for first run
-    for (uint64_t j = 0; j < original_runs[0].length && j + bwt_pos < source_labels.size(); ++j) {
-        if (bwt_pos + j < source_labels.size()) {
-            cur_sources |= (1ULL << source_labels[bwt_pos + j]);
-        }
-    }
-    bwt_pos += original_runs[0].length;
+    uint64_t bwt_pos = original_runs[0].length;
 
     for (size_t i = 1; i < original_runs.size(); ++i) {
         uint8_t proj_c = project_char(original_runs[i].character);
@@ -266,26 +265,15 @@ inline void MergedRLBWT::build(
         if (proj_c == cur_char) {
             // Merge: same projected character
             cur_len += original_runs[i].length;
-            for (uint64_t j = 0; j < original_runs[i].length; ++j) {
-                if (bwt_pos + j < source_labels.size()) {
-                    cur_sources |= (1ULL << source_labels[bwt_pos + j]);
-                }
-            }
         } else {
             // Emit current merged run
             uint64_t start_val = (runs_.empty()) ? 0 :
                 runs_.back().start_pos + runs_.back().length;
-            runs_.emplace_back(cur_char, cur_len, start_val, cur_sources);
+            runs_.emplace_back(cur_char, cur_len, start_val);
 
             // Start new run
             cur_char = proj_c;
             cur_len = original_runs[i].length;
-            cur_sources = 0;
-            for (uint64_t j = 0; j < original_runs[i].length; ++j) {
-                if (bwt_pos + j < source_labels.size()) {
-                    cur_sources |= (1ULL << source_labels[bwt_pos + j]);
-                }
-            }
         }
         bwt_pos += original_runs[i].length;
     }
@@ -293,9 +281,11 @@ inline void MergedRLBWT::build(
     // Emit last run
     uint64_t start_val = (runs_.empty()) ? 0 :
         runs_.back().start_pos + runs_.back().length;
-    runs_.emplace_back(cur_char, cur_len, start_val, cur_sources);
+    runs_.emplace_back(cur_char, cur_len, start_val);
 
     total_length_ = bwt_pos;
+
+    fill_source_bits(source_labels);
 
     build_rank_support();
 }

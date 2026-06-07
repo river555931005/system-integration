@@ -26,10 +26,15 @@ target_include_directories(ms_r_index INTERFACE
 add_executable(test_correctness test/test_correctness.cpp)
 target_link_libraries(test_correctness PRIVATE ms_r_index)
 
-# Benchmark executable (placeholder)
-# add_executable(benchmark bench/benchmark.cpp)
-# target_link_libraries(benchmark PRIVATE ms_r_index)
+# Three-goals test executable (eBWT ingestion, exact doc listing, Move LF)
+add_executable(test_goals test/test_goals.cpp)
+target_link_libraries(test_goals PRIVATE ms_r_index)
+
+# Benchmark executable (end-to-end, synthetic chr20-like data)
+add_executable(benchmark bench/benchmark.cpp)
+target_link_libraries(benchmark PRIVATE ms_r_index)
 
 # Enable testing
 enable_testing()
 add_test(NAME correctness COMMAND test_correctness)
+add_test(NAME goals COMMAND test_goals)
