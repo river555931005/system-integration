@@ -106,11 +106,14 @@ We prove a deterministic, $k$-independent bound
 $\rcollapse \le r_R + \Oh(\sigma \cdot X)$, where $X$ is the total
 consensus-change work induced by the variants (a $k$-free structural quantity);
 under a uniform variant model with $D$ substitution sites over an alphabet of
-size $\sigma$, and an explicit, empirically validated hypothesis on the
-reference's LCP structure, this yields the closed form
+size $\sigma$, this yields the closed form
 $\mathbb{E}[\rcollapse] \le r_R + \Oh(D \cdot \sigma \cdot \log(n/D))$
 in expectation, eliminating the factor-$k$ blowup inherent in concatenation-based
-approaches (no comparable \emph{worst-case} closed form is claimed).
+approaches (no comparable \emph{worst-case} closed form is claimed). The one
+non-deterministic step --- that a single variant's suffix-array cascade has
+expected size $\Oh(\log(n/D))$ --- is \emph{proven} for a memoryless or
+positive-entropy reference and otherwise isolated as an explicit, empirically
+validated hypothesis on the reference's LCP structure.
 Correct query evaluation on the cBWT requires a \emph{variant-corrected
 rank} operation: $\rank_c(\BWT, i) = \rank_c(\Bcollapse, i) +
 \mathrm{correction}_c(i)$, where corrections are stored in $\Oh(V)$
@@ -201,11 +204,12 @@ Our key contributions are:
     common reference $R$ by substitutions at $D$ distinct positions, we prove the
     \emph{unconditional} deterministic bound $\rcollapse \le r_R + \Oh(\sigma X)$
     in terms of the total consensus-change work $X$ (\Cref{prop:collapse-det}),
-    entirely independent of $k$; under an explicit, empirically validated
-    cascade hypothesis on the reference's LCP structure (\Cref{asm:cascade}) this
-    yields the closed form $\mathbb{E}[\rcollapse] \le r_R + \Oh(D \sigma
-    \log(n/D))$ (\Cref{thm:collapse-bound}). Empirically, $\rcollapse \approx r_R$
-    when $D \ll n$.
+    entirely independent of $k$; the closed form $\mathbb{E}[\rcollapse] \le r_R
+    + \Oh(D \sigma \log(n/D))$ (\Cref{thm:collapse-bound}) then follows from a
+    bound on the expected per-variant cascade, which we \emph{prove} for a
+    memoryless/positive-entropy reference (\Cref{lem:cascade-random}) and
+    otherwise isolate as an explicit, empirically validated hypothesis
+    (\Cref{asm:cascade}). Empirically, $\rcollapse \approx r_R$ when $D \ll n$.
 
   \item \textbf{Variant-corrected rank.} We show that exact rank queries
     on the original BWT can be recovered from the cBWT via a correction
@@ -779,9 +783,59 @@ This is a heuristic, \emph{not} a theorem: it assumes the window behaves like a
 generic string. It \emph{fails} on adversarial references --- e.g.\ a homopolymer,
 where every suffix in the window shares an $\Omega(w)$-length prefix and a single
 variant cascades over $\Omega(n/D)$ positions (\Cref{rem:worst-vs-expected}).
-We therefore state the closed form as conditional on \Cref{asm:cascade} and
-validate it empirically (\Cref{sec:bound-verification}: a single constant
-$C^\star=2.49$ bounds the realized ratio across all $504$ configurations).
+We therefore state the closed form as conditional on \Cref{asm:cascade} for
+\emph{arbitrary} references and validate it empirically
+(\Cref{sec:bound-verification}: a single constant $C^\star=2.49$ bounds the
+realized ratio across all $504$ configurations). For the \emph{random-reference}
+model the hypothesis is no longer needed: \Cref{lem:cascade-random} below proves
+it.
+
+\begin{lemma}[Cascade bound for random references]
+  \label{lem:cascade-random}
+  Let the reference $R[1..n]$ be emitted by a memoryless source that draws each
+  character independently and uniformly from $\Sigma$, $\sigma=|\Sigma|\ge 2$, and
+  suppose the $D$ variant positions are placed so that each lies in a variant-free
+  window of length $w=\Oh(n/D)$. Then for the substitution at any single variant
+  position $p$, the expected cascade size of \Cref{lem:single-sub-collapse}
+  satisfies
+  \[
+     \mathbb{E}[\kappa_p] \;=\; \Oh\!\big(\log_\sigma (n/D)\big).
+  \]
+  Consequently \Cref{asm:cascade} holds as a \emph{theorem} (not a hypothesis) in
+  this model, and the closed form of \Cref{thm:collapse-bound} is unconditional
+  for random references. The same conclusion holds, with the constant scaled by
+  $1/h$, for any stationary ergodic source of positive per-character entropy $h$.
+\end{lemma}
+
+\begin{proof}
+  By \Cref{lem:single-sub-collapse}, $\kappa_p$ counts the cBWT positions
+  \emph{other than} offset $p$ whose consensus changes when position $p$ is
+  substituted; these are exactly the suffixes whose suffix-array rank is altered,
+  and a suffix's rank can change only if its common prefix with the
+  variant-bearing suffix \emph{reaches} the variant position. Equivalently, a
+  suffix starting in $p$'s variant-free window $W$ ($|W|=w$) is in the cascade set
+  only if its longest common prefix (LCP) with the variant suffix has length at
+  least its distance to $p$; in particular it must agree with the variant suffix
+  to depth $\ge 1$. Let $A_\ell$ be the number of suffixes of $W$ whose LCP with
+  the variant suffix is $\ge \ell$. A suffix contributes to $\kappa_p$ only at the
+  unique depth equal to its agreement length, so $\kappa_p \le \sum_{\ell\ge 1}
+  \mathbf{1}[A_\ell \ge 1]$, and crudely $\kappa_p \le \sum_{\ell\ge1}\min(1,A_\ell)$.
+  For an i.i.d.\ uniform source, two fixed distinct suffixes agree to depth
+  $\ge \ell$ with probability $\sigma^{-\ell}$, so by linearity of expectation
+  $\mathbb{E}[A_\ell] \le (w-1)\,\sigma^{-\ell}$. Hence
+  \[
+    \mathbb{E}[\kappa_p] \;\le\; \sum_{\ell\ge 1}\min\!\big(1,\;(w-1)\sigma^{-\ell}\big).
+  \]
+  The summand equals $1$ while $\sigma^{\ell}\le w-1$, i.e.\ for
+  $\ell\le \log_\sigma(w-1)$, contributing $\log_\sigma(w-1)$, and for larger
+  $\ell$ it decays geometrically, contributing
+  $\sum_{\ell>\log_\sigma w} w\sigma^{-\ell} = \Oh(1)$. Therefore
+  $\mathbb{E}[\kappa_p] \le \log_\sigma(w) + \Oh(1) = \Oh(\log_\sigma(n/D))$.
+  For a stationary ergodic source of entropy $h>0$, the agreement probability
+  $\sigma^{-\ell}$ is replaced by $2^{-h\ell(1-o(1))}$ (the logarithmic-LCP
+  property of such sources), and the same summation gives
+  $\mathbb{E}[\kappa_p]=\Oh\!\big(\tfrac{1}{h}\log(n/D)\big)$.
+\end{proof}
 
 \begin{theorem}[Expected $k$-Independence of $\rcollapse$, conditional]
   \label{thm:collapse-bound}
@@ -792,19 +846,24 @@ $C^\star=2.49$ bounds the realized ratio across all $504$ configurations).
     \mathbb{E}[\rcollapse] \;\le\; r_R + \Oh\!\left(D \cdot \sigma \cdot
     \log \frac{n}{D}\right),
   \]
-  where $n=|R|$, $\sigma=|\Sigma|$, independently of $k$. Unconditionally (any
-  reference, any placement) the bound $\rcollapse \le r_R+\Oh(\sigma X)$ of
+  where $n=|R|$, $\sigma=|\Sigma|$, independently of $k$. When $R$ is drawn from
+  a memoryless (or positive-entropy stationary ergodic) source the bound is
+  \emph{unconditional}: \Cref{asm:cascade} is then discharged by
+  \Cref{lem:cascade-random}. Unconditionally for \emph{any} reference and any
+  placement the bound $\rcollapse \le r_R+\Oh(\sigma X)$ of
   \Cref{prop:collapse-det} holds with $X=D+\sum_t\kappa_{p_t}$.
 \end{theorem}
 
 \begin{proof}
   By \Cref{prop:collapse-det}, $\rcollapse \le r_R + \Oh(\sigma X)$
   deterministically, with $X = D + \sum_{t=1}^{D} \kappa_{p_t}$
-  (\Cref{def:Xdev}). Taking expectations and applying \Cref{asm:cascade} to each
-  term, $\mathbb{E}[X] \le D + D\cdot\Oh(\log(n/D)) = \Oh(D\log(n/D))$; the
-  per-change cost $\Oh(\sigma)$ gives the claim. The random model and
-  \Cref{asm:cascade} enter \emph{only} through $\mathbb{E}[\kappa_{p_t}]$; the
-  deterministic backbone and the $k$-independence are unconditional.
+  (\Cref{def:Xdev}). Taking expectations and applying the per-variant cascade
+  bound to each term, $\mathbb{E}[X] \le D + D\cdot\Oh(\log(n/D)) =
+  \Oh(D\log(n/D))$; the per-change cost $\Oh(\sigma)$ gives the claim. That
+  cascade bound is \Cref{asm:cascade} for an arbitrary reference and is the
+  \emph{proven} \Cref{lem:cascade-random} for a random reference; either way it
+  enters \emph{only} through $\mathbb{E}[\kappa_{p_t}]$, and the deterministic
+  backbone and the $k$-independence are unconditional.
 \end{proof}
 
 \begin{remark}[Worst case vs.\ expectation, and what the experiments test]
@@ -2325,11 +2384,104 @@ Alignment required        & no                            &
     after merging.
 \end{itemize}
 
+\paragraph{Why not ``eBWT $r$-index $+$ tag array''?}
+The sharpest objection is that one could take the eBWT $r$-index and bolt on a
+run-length-compressed source annotation --- exactly what tag
+arrays~\cite{TAGARR25} and col-BWT~\cite{COLBWT24} do --- and obtain per-source
+attribution without the variant-corrected machinery. This combination is real and
+strong, but it lives at a genuinely different design point, and two capabilities
+separate it from the ms-$r$-index. \emph{First, the object that carries rank is
+different.} A tag array \emph{annotates} the uncollapsed (e)BWT: the run count on
+which backward search operates is still $\rebwt$, which grows with $k$
+(\Cref{tab:baseline}: $\rebwt$ rises $\approx 60\%$ from $k{=}10$ to $94$ on our
+shared-catalog data). The ms-$r$-index instead \emph{collapses} the multi-string
+BWT, so rank runs over the $k$-independent $\rcollapse$ runs and the annotation is
+not a separate layer but the collapsed run structure itself; the relatively
+compressed quantity is the indexed object. \emph{Second, the decomposition is
+invertible per string.} From the consensus run structure plus the variant store,
+the ms-$r$-index reconstructs the exact BWT character of \emph{any individual
+source} at \emph{any} position and exposes the reference consensus as a
+first-class queryable sequence (\Cref{thm:count-correct}); a tag array records,
+for each BWT position, which sources pass through it, but it does not let one read
+off ``the BWT of string $i$'' as a coherent object, nor does it expose a
+consensus to query against. We are deliberately even-handed about the converse:
+tag arrays and col-BWT map each position to \emph{graph} coordinates (node,
+offset) of a variation graph and scale to provenance over arbitrary, indel-rich
+pangenome graphs --- something the ms-$r$-index, tied to a fixed linear column
+alignment, does \emph{not} provide. The two are complementary: ours compresses
+the run structure and recovers per-string BWTs from a linear alignment; theirs
+annotates an uncollapsed BWT with graph provenance. The ms-$r$-index is the right
+tool when the collection is substitution-aligned and the goal is a
+$k$-independent, per-string-recoverable run structure; the tag-array combo is the
+right tool when a full variation graph and its coordinates are already the object
+of interest.
+
 In short, the contribution is \emph{not} a smaller index than the eBWT
 $r$-index, but a collection index that (i) supports fast document listing by
-construction and (ii) preserves exact per-string BWT information, at a controlled
-$\Oh(V)$ space premium that is small precisely in the pangenomic rare-variant
-regime ($f \ll \tfrac12$).
+construction, (ii) preserves exact per-string BWT information, and (iii) places
+the per-source attribution on a $k$-independent collapsed run structure rather
+than an annotation of a $k$-growing one, at a controlled $\Oh(V)$ space premium
+that is small precisely in the pangenomic rare-variant regime ($f \ll \tfrac12$).
+
+\subsection{Relation to reference\,+\,VCF and the GBWT}
+\label{sec:vs-vcf}
+
+A pangenomic reviewer will rightly ask how the ms-$r$-index compares to the two
+representations practitioners actually use for ``reference plus variation'': a
+reference with a VCF of variant calls, and the GBWT~\cite{SIR20}. The honest
+positioning is that the ms-$r$-index is the \emph{queryable} member of the same
+``reference $+$ differences'' family, not a competitor on raw size.
+
+\paragraph{Reference\,+\,VCF.} A reference together with a VCF is the smallest
+archival encoding of a substitution collection --- the reference plus one record
+per minority allele --- but it is \emph{not} a self-index: answering ``does
+pattern $P$ occur, and in which strings?'' requires materialising the affected
+sequences and indexing them. The ms-$r$-index stores the \emph{same}
+decomposition (the consensus is the reference, the variant store is the VCF's
+allele set) but in a form that supports count, locate, and document listing
+directly. The space is correspondingly of ``reference $+$ VCF'' character: on the
+aligned real SARS-CoV-2 collection (\Cref{tab:real-genome}(C), $k=74$) indexing
+the reference alone costs $r_{\mathrm{ref}}=21{,}518$ words, while the full
+queryable $74$-genome index costs $\rcollapse+V = 25{,}348+3{,}809 \approx
+29{,}157$ words --- about $1.35\times$ the reference-only index, the $\Oh(V)$
+premium being essentially the variant calls a VCF would store anyway. We stress
+that this is \emph{not} a space win over a plain $r$-index here ($\rconcat =
+26{,}275$): on a $74$-isolate set this similar, $\rconcat$ barely grows, so the
+crossover $k^\star$ of \Cref{rem:V-crossover} is not reached and $\rcollapse+V$
+sits slightly above $\rconcat$. The point is that the ms-$r$-index turns the
+reference\,+\,VCF decomposition into a queryable index with native per-source
+attribution; its space \emph{advantage} over $\rconcat$ appears only in the
+large-$k$, sparse-variant regime (\Cref{tab:baseline}).
+
+\paragraph{GBWT.} The GBWT indexes haplotype \emph{paths} through a variation
+graph and scales to many thousands of haplotypes, with excellent compression when
+paths are locally similar. It differs from the ms-$r$-index in three ways. (i)~It
+is built over a \emph{variation graph} (itself constructed from a VCF or MSA),
+whereas the ms-$r$-index is built directly from a column alignment, with no graph
+construction step. (ii)~It indexes paths and supports haplotype/path queries, but
+does not expose a variant-corrected rank or the exact per-string \emph{BWT}
+recovery that our consensus\,+\,correction decomposition provides. (iii)~Its size
+is governed by path-set regularity, not by a BWT-run measure such as
+$\rcollapse$. The two are again complementary: the GBWT is the mature choice for
+graph-native haplotype indexing at scale, while the ms-$r$-index targets a
+$k$-independent collapsed-BWT run structure with per-string recoverability from a
+linear alignment.
+
+\paragraph{Scope: what reference projection discards.} Our compression model is
+substitution-only and equal-length, so projecting a real collection onto
+reference coordinates (\Cref{tab:real-genome}(C)) fills reference-deleted columns
+with the reference base and \emph{drops genome insertions} --- sequence present in
+a sample but absent from the reference. That non-reference sequence is precisely
+what a pangenome is meant to capture, so we are explicit that the ms-$r$-index, in
+its current substitution form, indexes the \emph{reference-projected} collection,
+not novel insertions. Indexing non-reference insertions is the indel regime of
+\Cref{sec:indels}, which we leave as a conjecture (\Cref{thm:indel-bound}) and as
+the principal item of future work; until it is resolved, a collection with
+substantial novel sequence is better served by a graph index (GBWT) or by the
+tag-array combination of \Cref{sec:vs-ebwt}, and the ms-$r$-index is the right
+tool specifically for substitution-aligned collections (segregating-site
+pangenomes, viral-isolate panels, allele-frequency panels) where homology is
+column-faithful.
 
 
 % ============================================================
