@@ -24,6 +24,7 @@
 #include "merged_rlbwt.hpp"
 #include "ms_sa_samples.hpp"
 #include "wavelet_tree.hpp"
+#include "doclist_rmq.hpp"
 #include "move_structure.hpp"
 #include "suffix_array.hpp"
 #include "phi_support.hpp"
@@ -305,6 +306,69 @@ public:
     std::set<uint32_t> list_documents_run_superset(const std::string& pattern) const;
 
     /**
+     * @brief EXACT document listing using only the core O(r_collapse + V)
+     *        structures -- NO document-array wavelet tree (Theorem A,
+     *        "boundary resolution").
+     *
+     * By Lemma (run-granularity superset), the only over-approximation in the
+     * run-level method comes from the (at most two) runs that PARTIALLY overlap
+     * the SA range [sp, ep]. Every run fully contained in [sp, ep] contributes
+     * only true members, so its source bitvector can be OR-ed directly. For the
+     * <= 2 boundary runs we resolve the exact in-range sources by walking the
+     * suffix-array values of just those positions (toehold + phi^{-1}, the same
+     * machinery as locate) and mapping each to its source. This yields the exact
+     * answer using only the per-run source bitvectors, SA samples, and phi^{-1}
+     * -- all already part of the core index -- with no Theta(N log k)-bit
+     * document array. Query cost: O(m(log r + log V)) + O(r_overlap * ceil(k/w))
+     * for interior OR + O((L_l + L_r) * t_phi) for the two boundary walks, where
+     * L_l, L_r are the boundary-run overlap lengths.
+     */
+    std::set<uint32_t> list_documents_boundary(const std::string& pattern) const;
+
+    /**
+     * @brief EXACT, OUTPUT-SENSITIVE document listing (Theorem B).
+     *
+     * Resolves the entire SA range [sp, ep] with a range-distinct query over the
+     * previous-occurrence array C (RMQ + already-seen pruning), reporting the
+     * ndoc distinct sources in O(ndoc) range-minimum queries and O(ndoc) DA
+     * accesses -- INDEPENDENT of the range length. This removes the boundary-run
+     * length dependence (L_l + L_r) of list_documents_boundary(): a long,
+     * source-poor boundary run is still resolved in O(ndoc) work.
+     *
+     * @param pattern Pattern to list sources for.
+     * @param ops     If non-null, receives the number of RMQ recursion nodes
+     *                visited (for verifying output-sensitivity in tests).
+     * @param use_seen If true (default) use the seen-array variant that reads no
+     *                 C values; if false use the textbook C[m] < a cross-check.
+     */
+    std::set<uint32_t> list_documents_rmq(const std::string& pattern,
+                                          size_t* ops = nullptr,
+                                          bool use_seen = true) const;
+
+    /**
+     * @brief EXACT listing via RUN-LEVEL de-duplication (Theorem E).
+     *
+     * Interior runs (fully inside [sp, ep]) are de-duplicated by a range-distinct
+     * query over the run-source incidence array -- O(M) bits with
+     * M = sum popcount(b_i) (the source-bitvector budget, << 2N on repetitive
+     * references), output-sensitive in the interior. The <= 2 boundary runs are
+     * resolved by the phi^{-1} walk of Theorem A. Avoids the incompressible
+     * position-level array C entirely.
+     *
+     * @param ops If non-null, receives RMQ recursion nodes + boundary-walk steps.
+     */
+    std::set<uint32_t> list_documents_run_rmq(const std::string& pattern,
+                                              size_t* ops = nullptr) const;
+
+    /// Access the RMQ-on-C document-listing structure (Theorem B).
+    const DocListRMQ& doc_rmq() const { return doc_rmq_; }
+
+    /// Total run-incidence size M = sum popcount(b_i) (Theorem E space).
+    uint64_t run_incidence_size() const {
+        return run_incidence_prefix_.empty() ? 0 : run_incidence_prefix_.back();
+    }
+
+    /**
      * @brief Get index statistics.
      */
     MsRIndexStats stats() const;
@@ -395,6 +459,9 @@ private:
     VariantCorrectionStore variant_store_;    ///< Variant entries for correction
     MsSASamples sa_samples_;                 ///< SA samples at run boundaries
     WaveletTree doc_wt_;                     ///< Document array WT (exact doc listing)
+    DocListRMQ doc_rmq_;                      ///< RMQ-on-C output-sensitive listing (Thm B)
+    DocListRMQ doc_run_rmq_;                  ///< Run-incidence range-distinct (Thm E)
+    std::vector<uint64_t> run_incidence_prefix_; ///< prefix sums of per-run popcount
     MoveStructure move_;                     ///< Move structure (O(1) LF-mapping)
     PhiInverse phi_inv_;                      ///< phi^{-1} for r-index locate
     std::unordered_map<uint8_t, uint64_t> c_array_orig_; ///< Original C-array
@@ -800,6 +867,31 @@ inline void MsRIndex::build_from_bwt(
     // distinct values in DA[sp..ep] are exactly the documents containing P.
     doc_wt_.build(source_array, k_);
 
+    // Phase 11.5: Build the RMQ-on-C structure for OUTPUT-SENSITIVE exact
+    // document listing (Theorem B). DA = source_array; the structure answers
+    // range-distinct in O(ndoc) operations, independent of the range length.
+    doc_rmq_.build(source_array);
+
+    // Phase 11.6: Build the RUN-LEVEL incidence structure (Theorem E). The
+    // previous-occurrence array C over positions is incompressible (z(C)~N), but
+    // interior-run de-duplication needs only the run-source incidence: the sorted
+    // sources of each run concatenated, of total size M = sum popcount(b_i) (the
+    // source-bitvector budget, << 2N on repetitive references where r_collapse
+    // collapses). A range-distinct query over an incidence sub-range lists the
+    // distinct sources of a contiguous run-range output-sensitively.
+    {
+        std::vector<uint32_t> incidence;
+        run_incidence_prefix_.assign(collapsed_rlbwt_.runs().size() + 1, 0);
+        for (size_t i = 0; i < collapsed_rlbwt_.runs().size(); ++i) {
+            std::vector<uint32_t> srcs;
+            collapsed_rlbwt_.for_each_source(i, [&](uint32_t j) { srcs.push_back(j); });
+            std::sort(srcs.begin(), srcs.end());
+            for (uint32_t j : srcs) incidence.push_back(j);
+            run_incidence_prefix_[i + 1] = incidence.size();
+        }
+        doc_run_rmq_.build(incidence);
+    }
+
     // Phase 12: Build the Move structure for O(1) LF-mapping. Cut points are
     // the collapsed run starts together with each variant position split out as
     // a singleton (p and p+1), so the corrected LF is affine within each
@@ -1023,6 +1115,104 @@ MsRIndex::list_documents_run_superset(const std::string& pattern) const {
 
         // This run overlaps [sp, ep]. Extract sources (dynamic-width, any k).
         collapsed_rlbwt_.for_each_source(i, [&](uint32_t j) { doc_set.insert(j); });
+    }
+
+    return doc_set;
+}
+
+inline std::set<uint32_t>
+MsRIndex::list_documents_boundary(const std::string& pattern) const {
+    if (pattern.empty()) return {};
+
+    auto [sp, ep] = backward_search(pattern);
+    if (sp > ep) return {};
+
+    std::set<uint32_t> doc_set;
+    const auto& runs = collapsed_rlbwt_.runs();
+
+    for (size_t i = 0; i < runs.size(); ++i) {
+        uint64_t run_start = runs[i].start_pos;
+        uint64_t run_end = run_start + runs[i].length - 1;
+
+        if (run_end < sp) continue;     // run entirely left of range
+        if (run_start > ep) break;      // runs are sorted; no further overlap
+
+        const bool partial = (run_start < sp) || (run_end > ep);
+        if (!partial) {
+            // Interior run: fully contained in [sp, ep], so every source that
+            // appears anywhere in the run genuinely occurs in range. Exact.
+            collapsed_rlbwt_.for_each_source(i, [&](uint32_t j) { doc_set.insert(j); });
+            continue;
+        }
+
+        // Boundary run: resolve the exact sources of just the in-range slice
+        // [a, b] by walking SA[a..b] (toehold + phi^{-1}) and mapping to source.
+        uint64_t a = std::max(run_start, sp);
+        uint64_t b = std::min(run_end, ep);
+        uint64_t cur = toehold_sa(a);   // SA[a]
+        for (uint64_t p = a; ; ++p) {
+            doc_set.insert(source_of_position(cur));
+            if (p == b) break;
+            cur = phi_inv_.query(cur);  // SA[p] -> SA[p+1]
+        }
+    }
+
+    return doc_set;
+}
+
+inline std::set<uint32_t>
+MsRIndex::list_documents_rmq(const std::string& pattern, size_t* ops,
+                             bool use_seen) const {
+    if (pattern.empty()) return {};
+    auto [sp, ep] = backward_search(pattern);
+    if (sp > ep) return {};
+    return use_seen ? doc_rmq_.range_distinct_seen(sp, ep, ops)
+                    : doc_rmq_.range_distinct_ctest(sp, ep, ops);
+}
+
+inline std::set<uint32_t>
+MsRIndex::list_documents_run_rmq(const std::string& pattern, size_t* ops) const {
+    if (pattern.empty()) return {};
+    auto [sp, ep] = backward_search(pattern);
+    if (sp > ep) return {};
+
+    std::set<uint32_t> doc_set;
+    const auto& runs = collapsed_rlbwt_.runs();
+
+    // Identify the contiguous range of INTERIOR runs (fully inside [sp,ep]) and
+    // walk the <= 2 partially-overlapping boundary runs.
+    int64_t first_interior = -1, last_interior = -1;
+    for (size_t i = 0; i < runs.size(); ++i) {
+        uint64_t run_start = runs[i].start_pos;
+        uint64_t run_end = run_start + runs[i].length - 1;
+        if (run_end < sp) continue;
+        if (run_start > ep) break;
+
+        if (run_start >= sp && run_end <= ep) {
+            if (first_interior < 0) first_interior = static_cast<int64_t>(i);
+            last_interior = static_cast<int64_t>(i);
+        } else {
+            // Boundary run: resolve in-range sources by the Theorem A walk.
+            uint64_t a = std::max(run_start, sp);
+            uint64_t b = std::min(run_end, ep);
+            uint64_t cur = toehold_sa(a);
+            for (uint64_t p = a; ; ++p) {
+                doc_set.insert(source_of_position(cur));
+                if (ops) ++*ops;
+                if (p == b) break;
+                cur = phi_inv_.query(cur);
+            }
+        }
+    }
+
+    // Interior runs: one range-distinct query over the incidence sub-array.
+    if (first_interior >= 0) {
+        uint64_t lo = run_incidence_prefix_[first_interior];
+        uint64_t hi = run_incidence_prefix_[last_interior + 1];  // exclusive
+        if (hi > lo) {
+            auto interior = doc_run_rmq_.range_distinct_seen(lo, hi - 1, ops);
+            doc_set.insert(interior.begin(), interior.end());
+        }
     }
 
     return doc_set;

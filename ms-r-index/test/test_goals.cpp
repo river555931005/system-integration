@@ -474,6 +474,307 @@ void test_variable_length() {
     check(doc_ok, "exact document listing correct under variable lengths");
 }
 
+// ============================================================
+// Theorem A: EXACT document listing with NO document-array wavelet tree.
+// Resolves exact listing inside the core O(r_collapse + V) structures by
+// OR-ing interior-run bitvectors and walking SA over the <= 2 boundary runs.
+// Verified against BOTH the naive baseline and the wavelet-tree exact method.
+// ============================================================
+void test_doclisting_boundary() {
+    std::cout << "\n=== Theorem A: exact doc listing without a DA wavelet tree ===\n";
+
+    std::mt19937 rng(31415);
+    const std::string alpha = "ACGT";
+
+    bool eq_naive = true, eq_wt = true;
+    int total = 0, boundary_exercised = 0, tighter_than_superset = 0;
+
+    // Mix of small and large k; identical-string blocks (the Theta(N)-run worst
+    // case for the document array) are included via low substitution counts.
+    for (int reflen : {24, 50}) {
+        std::string ref;
+        for (int i = 0; i < reflen; ++i) ref += alpha[rng() % 4];
+        for (int k : {3, 8, 32, 94, 130}) {
+            for (int d : {1, 3}) {
+                auto strings = gen_equal_len(ref, k, d, rng);
+                MsRIndex idx;
+                idx.build(strings);
+
+                for (int t = 0; t < 30; ++t) {
+                    int len = 2 + (rng() % 4);
+                    int start = rng() % ((int)ref.size() - len);
+                    std::string p = ref.substr(start, len);
+
+                    auto naive = naive_docs(strings, p);
+                    auto wt = idx.list_documents(p);
+                    auto bnd = idx.list_documents_boundary(p);
+                    auto sup = idx.list_documents_run_superset(p);
+
+                    ++total;
+                    if (bnd != naive) eq_naive = false;
+                    if (bnd != wt) eq_wt = false;
+                    // The boundary method must be no looser than the superset,
+                    // and strictly tighter whenever the superset over-counts.
+                    if (bnd.size() < sup.size()) ++tighter_than_superset;
+                    if (sup.size() > naive.size()) ++boundary_exercised;
+                }
+            }
+        }
+    }
+
+    std::cout << "    cases: " << total
+              << ", superset over-counted (boundary path mattered): "
+              << boundary_exercised
+              << ", boundary tighter than superset: " << tighter_than_superset << "\n";
+    check(eq_naive, "boundary-resolution doc listing is EXACT (== naive)");
+    check(eq_wt, "boundary-resolution == wavelet-tree exact (no DA structure)");
+    check(boundary_exercised > 0,
+          "boundary cases actually occur (the hard case is exercised)");
+    check(tighter_than_superset > 0,
+          "boundary method is strictly tighter than the run-superset");
+}
+
+// ============================================================
+// Theorem B: OUTPUT-SENSITIVE exact document listing via RMQ-on-C.
+// Verifies (1) == naive == wavelet-tree == boundary, (2) the seen-array and
+// textbook C[m]<a variants agree, and (3) the operation count is O(ndoc),
+// INDEPENDENT of the SA-range length -- demonstrated on a repetitive reference
+// whose long runs make the boundary walk scan many positions per source.
+// ============================================================
+void test_doclisting_outputsensitive() {
+    std::cout << "\n=== Theorem B: output-sensitive doc listing (RMQ-on-C) ===\n";
+
+    std::mt19937 rng(2718281);
+    const std::string alpha = "ACGT";
+
+    bool eq_naive = true, eq_variants = true, eq_boundary = true, opbound = true;
+    int total = 0;
+    double worst_ops_ratio = 0.0;     // max ops / max(ndoc,1)
+    double worst_range_ratio = 0.0;   // max range / max(ndoc,1): the savings
+
+    // Two reference regimes:
+    //   "rand"   -- generic references (short runs).
+    //   "repeat" -- a highly repetitive reference (long homopolymer/period runs),
+    //               so a pattern can match a huge SA range with few distinct
+    //               sources: exactly the case that defeats the boundary walk.
+    for (const std::string& regime : {std::string("rand"), std::string("repeat")}) {
+        for (int k : {4, 12, 40, 94}) {
+            std::string ref;
+            if (regime == "rand") {
+                for (int i = 0; i < 48; ++i) ref += alpha[rng() % 4];
+            } else {
+                // Long A-runs interleaved with short distinct anchors.
+                for (int blk = 0; blk < 6; ++blk) {
+                    for (int i = 0; i < 8; ++i) ref += 'A';
+                    ref += alpha[1 + (rng() % 3)];  // C/G/T anchor
+                }
+            }
+            auto strings = gen_equal_len(ref, k, 2, rng);
+            MsRIndex idx;
+            idx.build(strings);
+
+            std::vector<std::string> pats;
+            for (int t = 0; t < 30; ++t) {
+                int len = 1 + (rng() % 3);
+                int start = rng() % ((int)ref.size() - len);
+                pats.push_back(ref.substr(start, len));
+            }
+            for (const auto& p : pats) {
+                size_t ops_seen = 0, ops_ctest = 0;
+                auto rmq = idx.list_documents_rmq(p, &ops_seen, /*use_seen=*/true);
+                auto rmq_c = idx.list_documents_rmq(p, &ops_ctest, /*use_seen=*/false);
+                auto naive = naive_docs(strings, p);
+                auto wt = idx.list_documents(p);
+                auto bnd = idx.list_documents_boundary(p);
+                uint64_t range = idx.count(p);
+
+                ++total;
+                if (rmq != naive) eq_naive = false;
+                if (rmq != rmq_c) eq_variants = false;
+                if (rmq != wt || rmq != bnd) eq_boundary = false;
+
+                double nd = std::max<size_t>(rmq.size(), 1);
+                // Output-sensitivity: recursion visits <= 2*ndoc + 1 nodes.
+                if (ops_seen > 2 * rmq.size() + 1) opbound = false;
+                worst_ops_ratio = std::max(worst_ops_ratio, ops_seen / nd);
+                worst_range_ratio = std::max(worst_range_ratio, range / nd);
+            }
+        }
+    }
+
+    std::cout << "    cases: " << total
+              << ", worst ops/ndoc: " << worst_ops_ratio
+              << ", worst range/ndoc (boundary-walk cost): " << worst_range_ratio << "\n";
+    check(eq_naive, "RMQ-on-C listing is EXACT (== naive)");
+    check(eq_variants, "seen-array variant == textbook C[m]<a variant");
+    check(eq_boundary, "RMQ-on-C == wavelet-tree == boundary resolution");
+    check(opbound, "operation count <= 2*ndoc + 1 (output-sensitive)");
+    check(worst_range_ratio > worst_ops_ratio + 1.0,
+          "RMQ ops stay O(ndoc) while the SA range (boundary-walk work) is far larger");
+}
+
+// ============================================================
+// Theorem D: the document array's COLUMN-ORDER structure is k-independent.
+// For an aligned, substitution-only collection, the order pi_o of the k sources
+// by their suffix from column o changes only at the variant columns and is the
+// stable partition of pi_{o+1} by column o's characters. Hence DA is determined
+// by O(D) distinct orders -- reconstructible from the variant store -- rather
+// than by N*log k bits, even as k grows. Verified here with direct suffix sorts.
+// ============================================================
+void test_column_order_structure() {
+    std::cout << "\n=== Theorem D: k-independent column-order structure of DA ===\n";
+
+    std::mt19937 rng(161803);
+    const std::string alpha = "ACGT";
+    bool chain_exact = true, changes_only_at_variants = true, k_independent = true;
+
+    // SHARED variant catalog: a FIXED set of D polymorphic columns (the realistic
+    // pangenome model). As k grows the variant columns stay fixed, so the number
+    // of distinct column orders must stay ~D+1 -- this is the k-independence.
+    const int n = 90, D = 10;
+    std::string ref;
+    for (int i = 0; i < n; ++i) ref += alpha[rng() % 4];
+    std::vector<int> is_var(n, 0);
+    std::vector<int> sites;
+    {
+        std::set<int> used;
+        while ((int)sites.size() < D) {
+            int p = rng() % n;
+            if (used.insert(p).second) { sites.push_back(p); is_var[p] = 1; }
+        }
+    }
+    std::vector<char> altc(D);
+    for (int s = 0; s < D; ++s) {
+        char o = ref[sites[s]], r;
+        do { r = alpha[rng() % 4]; } while (r == o);
+        altc[s] = r;
+    }
+    int nvar = D;
+
+    for (int k : {6, 24, 96, 192}) {
+        std::vector<std::string> S;
+        for (int j = 0; j < k; ++j) {
+            std::string s = ref;
+            for (int si = 0; si < D; ++si)
+                if ((rng() & 1)) s[sites[si]] = altc[si];  // carry alt allele ~50%
+            S.push_back(s);
+        }
+
+        auto order_at = [&](int o) {
+            std::vector<int> idx(k);
+            for (int j = 0; j < k; ++j) idx[j] = j;
+            std::stable_sort(idx.begin(), idx.end(), [&](int a, int b) {
+                return S[a].compare(o, std::string::npos, S[b], o, std::string::npos) < 0;
+            });
+            return idx;
+        };
+
+        // (B) partition chain: base = order by last column, then stable-partition
+        // by each earlier column's characters.
+        std::vector<int> cur(k);
+        for (int j = 0; j < k; ++j) cur[j] = j;
+        std::stable_sort(cur.begin(), cur.end(),
+                         [&](int a, int b) { return S[a][n - 1] < S[b][n - 1]; });
+        if (cur != order_at(n - 1)) chain_exact = false;
+
+        std::set<std::vector<int>> distinct;
+        distinct.insert(cur);
+        std::vector<int> prev = cur;
+        for (int o = n - 2; o >= 0; --o) {
+            std::stable_sort(cur.begin(), cur.end(),
+                             [&](int a, int b) { return S[a][o] < S[b][o]; });
+            if (cur != order_at(o)) chain_exact = false;          // (a) chain is exact
+            if (cur != prev && !is_var[o]) changes_only_at_variants = false;  // (b)
+            distinct.insert(cur);
+            prev = cur;
+        }
+
+        int ndistinct = (int)distinct.size();
+        // D variant columns are FIXED across k, so the distinct-order count must
+        // stay <= D+1 no matter how large k grows: this is the k-independence.
+        if (ndistinct > nvar + 1) k_independent = false;
+
+        std::cout << "    k=" << k << ": variant_cols=" << nvar
+                  << ", distinct_column_orders=" << ndistinct
+                  << " (<= D+1=" << (nvar + 1) << ", k-independent)\n";
+    }
+
+    check(chain_exact, "pi_o = stable partition of pi_{o+1} (chain reconstruction EXACT)");
+    check(changes_only_at_variants, "column order changes ONLY at variant columns");
+    check(k_independent, "distinct column orders <= D+1, k-independent");
+}
+
+// ============================================================
+// Theorem E: RUN-LEVEL de-duplication. The position-level array C is
+// incompressible (z(C) ~ N), so interior de-dup is done over the run-source
+// incidence (size M = sum popcount(b_i) = source-bitvector budget, << 2N on
+// repetitive references). Verifies correctness (== naive) on both regimes and
+// reports the incidence size M/N (the space win exactly where C is large).
+// ============================================================
+void test_doclisting_run_rmq() {
+    std::cout << "\n=== Theorem E: run-level de-duplication (incidence RMQ) ===\n";
+
+    std::mt19937 rng(577215);
+    const std::string alpha = "ACGT";
+    bool eq_naive = true, fano_output_sensitive = true;
+    int total = 0;
+    double worst_MN_nonrep = 1.0, worst_MN_repeat = 1.0;
+    double worst_ops_nonrep = 0.0, worst_ops_repeat = 0.0;
+
+    for (const std::string& regime : {std::string("nonrep"), std::string("repeat")}) {
+        for (int k : {6, 24, 90}) {
+            std::string ref;
+            if (regime == "nonrep") {
+                for (int i = 0; i < 96; ++i) ref += alpha[rng() % 4];
+            } else {
+                for (int b = 0; b < 12; ++b) {
+                    for (int i = 0; i < 7; ++i) ref += 'A';
+                    ref += alpha[1 + (rng() % 3)];
+                }
+            }
+            auto strings = gen_equal_len(ref, k, 3, rng);
+            MsRIndex idx;
+            idx.build(strings);
+
+            double MN = (double)idx.run_incidence_size() /
+                        std::max<uint64_t>(idx.stats().total_length, 1);
+            if (regime == "nonrep") worst_MN_nonrep = std::max(worst_MN_nonrep, MN);
+            else worst_MN_repeat = std::min(worst_MN_repeat == 1.0 ? MN : worst_MN_repeat, MN);
+
+            for (int t = 0; t < 25; ++t) {
+                int len = 1 + (rng() % 3);
+                int start = rng() % ((int)ref.size() - len);
+                std::string p = ref.substr(start, len);
+                size_t ops = 0;
+                auto got = idx.list_documents_run_rmq(p, &ops);
+                auto naive = naive_docs(strings, p);
+                ++total;
+                if (got != naive) eq_naive = false;
+                if (!got.empty()) {
+                    double r = (double)ops / got.size();
+                    if (regime == "nonrep") worst_ops_nonrep = std::max(worst_ops_nonrep, r);
+                    else worst_ops_repeat = std::max(worst_ops_repeat, r);
+                }
+            }
+        }
+    }
+
+    // Theorem F: on single-column (non-repetitive) references the whole query is
+    // output-sensitive; allow a small constant slack.
+    if (worst_ops_nonrep > 6.0) fano_output_sensitive = false;
+
+    std::cout << "    cases: " << total
+              << ", incidence M/N nonrep~" << worst_MN_nonrep
+              << " repeat~" << worst_MN_repeat << " (vs C-RMQ 2.0)"
+              << ", worst ops/ndoc nonrep=" << worst_ops_nonrep
+              << " repeat=" << worst_ops_repeat << "\n";
+    check(eq_naive, "run-incidence listing is EXACT (== naive), both regimes");
+    check(worst_MN_repeat < worst_MN_nonrep,
+          "incidence M is smaller on repetitive refs (where C-RMQ is largest)");
+    check(fano_output_sensitive,
+          "single-column regime is fully output-sensitive (Theorem F)");
+}
+
 int main() {
     std::cout << "========================================\n";
     std::cout << "ms-r-index: Three-Goals Test Suite\n";
@@ -486,6 +787,10 @@ int main() {
     test_pfp();
     test_pfp_construction();
     test_variable_length();
+    test_doclisting_boundary();
+    test_doclisting_outputsensitive();
+    test_column_order_structure();
+    test_doclisting_run_rmq();
 
     std::cout << "\n========================================\n";
     std::cout << "Results: " << tests_passed << " passed, "

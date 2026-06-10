@@ -34,6 +34,14 @@ target_link_libraries(test_goals PRIVATE ms_r_index)
 add_executable(benchmark bench/benchmark.cpp)
 target_link_libraries(benchmark PRIVATE ms_r_index)
 
+# Document-array compressibility measurement (Conjecture support, Sec. Listing)
+add_executable(measure_da bench/measure_da.cpp)
+target_link_libraries(measure_da PRIVATE ms_r_index)
+
+# Competitor baseline comparison (plain r-index / eBWT r-index head-to-head)
+add_executable(compare_baseline bench/compare_baseline.cpp)
+target_link_libraries(compare_baseline PRIVATE ms_r_index)
+
 # Enable testing
 enable_testing()
 add_test(NAME correctness COMMAND test_correctness)

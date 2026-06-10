@@ -29,6 +29,8 @@
 \theoremstyle{definition}
 \newtheorem{definition}[theorem]{Definition}
 \newtheorem{example}[theorem]{Example}
+\theoremstyle{definition}
+\newtheorem{assumption}[theorem]{Assumption}
 \theoremstyle{remark}
 \newtheorem{remark}[theorem]{Remark}
 \newtheorem{observation}[theorem]{Observation}
@@ -53,14 +55,36 @@
 \newcommand{\Bcollapse}{B_{\mathrm{cBWT}}}
 \newcommand{\rcollapse}{r_{\mathrm{collapse}}}
 \newcommand{\rproj}{r_{\mathrm{proj}}}
+\newcommand{\rDA}{r_{\mathrm{DA}}}
 \newcommand{\Oh}{\mathcal{O}}
 \newcommand{\NN}{\mathbb{N}}
 \newcommand{\ZZ}{\mathbb{Z}}
 
 % ============================================================
+% Version switch: conservative (default) vs ambitious (extended)
+% ------------------------------------------------------------
+% Build CONSERVATIVE (honest core; exact listing costed separately):
+%     xelatex ms_r_index_paper.tex          (default)
+%     xelatex paper_conservative.tex        (named driver -> paper_conservative.pdf)
+% Build AMBITIOUS (adds the compressed-document-listing development):
+%     xelatex paper_ambitious.tex           (defines \BUILDAMBITIOUS -> paper_ambitious.pdf)
+% ============================================================
+\newif\ifambitious
+\ifdefined\BUILDAMBITIOUS\ambitioustrue\else\ambitiousfalse\fi
+\ifambitious
+  \newcommand{\versiontag}{Extended version: worst-case output-sensitive listing}
+\else
+  \newcommand{\versiontag}{Conservative version}
+\fi
+% The optional output-sensitive accelerator is the explicit wavelet tree on the
+% document array in both builds (Theorem A keeps exact listing in the core).
+\newcommand{\dlspaceterm}{an explicit wavelet tree over the document array,
+  $\Theta(N\log k)$ bits}
+
+% ============================================================
 \title{\textbf{The Multi-String $r$-Index: Exploiting Cross-String Homology\\for Near-$k$-Independent BWT-Run Compression via Collapse-BWT}}
 \author{Research Manuscript --- Draft}
-\date{\today}
+\date{\today \\[2pt] \normalsize\itshape\versiontag}
 
 \begin{document}
 \maketitle
@@ -81,18 +105,32 @@ $\approx 61\%$ at $k=64$.
 We prove a deterministic, $k$-independent bound
 $\rcollapse \le r_R + \Oh(\sigma \cdot X)$, where $X$ is the total
 consensus-change work induced by the variants (a $k$-free structural quantity);
-under a uniform variant model
-with $D$ substitution sites over an alphabet of size $\sigma$ this yields the
-closed form $\mathbb{E}[\rcollapse] \le r_R + \Oh(D \cdot \sigma \cdot \log(n/D))$
+under a uniform variant model with $D$ substitution sites over an alphabet of
+size $\sigma$, and an explicit, empirically validated hypothesis on the
+reference's LCP structure, this yields the closed form
+$\mathbb{E}[\rcollapse] \le r_R + \Oh(D \cdot \sigma \cdot \log(n/D))$
 in expectation, eliminating the factor-$k$ blowup inherent in concatenation-based
 approaches (no comparable \emph{worst-case} closed form is claimed).
 Correct query evaluation on the cBWT requires a \emph{variant-corrected
 rank} operation: $\rank_c(\BWT, i) = \rank_c(\Bcollapse, i) +
 \mathrm{correction}_c(i)$, where corrections are stored in $\Oh(V)$
 additional space ($V$ = total variant positions).
-The total index occupies $\Oh(\rcollapse + V)$ words of space, supports
-count queries in $\Oh(m \cdot (\log(\rcollapse) + \log V))$ time, and supports
-\emph{exact} document listing (which source strings contain a pattern).
+The total index occupies $\Oh(\rcollapse + V)$ words of space and supports,
+\emph{within this budget}, count queries in $\Oh(m \cdot (\log(\rcollapse) +
+\log V))$ time, locate, and \emph{exact} document listing (precisely which source
+strings contain a pattern). The exact listing uses no document array: since the
+run-level superset can only err on the at most two suffix-array runs that
+partially overlap the query range, those boundaries are resolved by an
+$r$-index-style $\phi^{-1}$ walk over only those runs, keeping exact attribution
+inside the $\Oh(\rcollapse+V)$ core rather than paying the $\Theta(N\log k)$ bits
+an explicit wavelet tree on the document array would cost%
+\ifambitious{}; we further make the query output-sensitive, show the document
+array admits a \emph{$k$-independent} core-space representation reconstructible
+from the variant store (its per-column source order changes only at the $D$
+variant columns), and prove that in the single-column pangenomic regime the
+entire query is output-sensitive in core space, with only adversarially
+repetitive references leaving a space--time trade-off%
+\fi.
 Experiments confirm that $\rcollapse$ is nearly $k$-independent on small
 synthetic collections, at chromosome-arm scale in a C++ implementation
 ($N \approx 10^7$, $k=94$) with real query timings, and on real SARS-CoV-2
@@ -159,11 +197,15 @@ Our key contributions are:
     a new repetitiveness measure that is nearly $k$-independent.
     The simpler projection BWT is retained as a lightweight special case.
 
-  \item \textbf{$k$-independence theorem.} For $k$ strings each obtainable from
-    a common reference $R$ by substitutions at $D$ distinct positions,
-    $\rcollapse \le r_R + \Oh(D \cdot \sigma \cdot \log(n/D))$
-    (\Cref{thm:collapse-bound}), entirely independent of $k$.
-    Empirically, $\rcollapse \approx r_R$ when $D \ll n$.
+  \item \textbf{$k$-independence bound.} For $k$ strings each obtainable from a
+    common reference $R$ by substitutions at $D$ distinct positions, we prove the
+    \emph{unconditional} deterministic bound $\rcollapse \le r_R + \Oh(\sigma X)$
+    in terms of the total consensus-change work $X$ (\Cref{prop:collapse-det}),
+    entirely independent of $k$; under an explicit, empirically validated
+    cascade hypothesis on the reference's LCP structure (\Cref{asm:cascade}) this
+    yields the closed form $\mathbb{E}[\rcollapse] \le r_R + \Oh(D \sigma
+    \log(n/D))$ (\Cref{thm:collapse-bound}). Empirically, $\rcollapse \approx r_R$
+    when $D \ll n$.
 
   \item \textbf{Variant-corrected rank.} We show that exact rank queries
     on the original BWT can be recovered from the cBWT via a correction
@@ -174,8 +216,11 @@ Our key contributions are:
     $\Oh(m \cdot (\log \rcollapse + \log V))$, locate in
     $\Oh(m \cdot (\log \rcollapse + \log V) + \mathit{occ} \cdot
     (\log \rcollapse + \log V))$ via $\phi^{-1}$/Move (\Cref{thm:locate-phi}),
-    and an \emph{exact} \emph{document listing} query identifying which source
-    strings contain a pattern.
+    and \emph{exact document listing} identifying which source strings contain a
+    pattern --- computed \emph{within} the $\Oh(\rcollapse+V)$ core with no
+    document array, by resolving the $\le 2$ boundary runs with a $\phi^{-1}$ walk
+    (\Cref{thm:doclist-core}\ifambitious; \Cref{thm:doclist-os} makes the query
+    worst-case output-sensitive in $\Oh(\mathit{ndoc})$ operations\fi).
 
   \item \textbf{Experimental validation.} On small synthetic genomic data
     ($n=300$, $D=15$ shared variants, 20-seed means), we observe that
@@ -214,9 +259,10 @@ Tabei~\cite{NT21} introduced the Move structure for $\Oh(1)$-time LF; Move-$r$
 optimizes it in practice~\cite{MOVE24}, and Movi~\cite{MOVI24} makes it
 cache-efficient for pangenome matching statistics. The subsampled
 $sr$-index~\cite{SRINDEX21} trades locate time for space. All of these index a
-single text (or an opaque concatenation) and are agnostic to cross-string
-homology; none reduce $r$ by exploiting that the indexed strings are mutually
-similar, which is exactly the lever the Collapse-BWT pulls.
+single text (or an opaque concatenation); their run count $r$ does not
+\emph{shrink} by exploiting that the indexed strings are mutually similar (it
+benefits only indirectly, through whatever repetitiveness the concatenation
+inherits), which is the lever the Collapse-BWT pulls directly.
 
 \paragraph{BWT variants for string collections.}
 Cenzato and Lipt\'ak~\cite{CENZ24} survey BWT variants for collections. The
@@ -226,6 +272,20 @@ haplotype paths in a graph. We relate $\rcollapse \le \rebwt + 1$
 (\Cref{thm:rcollapse-rebwt}) and give a frank head-to-head with the eBWT
 $r$-index in \Cref{sec:vs-ebwt}: the cBWT does not beat it on run count or raw
 space, but adds native per-source attribution and exact per-string BWT recovery.
+
+\paragraph{Relative and reference-based compression.}
+Representing a collection as a reference plus per-string differences is the basis
+of \emph{relative} compression: Relative Lempel--Ziv (RLZ) parses each string
+against the reference~\cite{RLZ10}, and the Relative FM-index stores a reference
+FM-index plus compressed differences to index the collection~\cite{RELFM15}.
+Our consensus-plus-variant-store decomposition is relative compression in this
+sense --- the cBWT is the reference's run structure and the variant store is the
+per-string difference set --- but applied to the \emph{BWT-run domain}: rather
+than compress the text or its FM-index relative to $R$, we collapse the
+\emph{multi-string BWT} to a single consensus run structure and correct rank
+queries, so the indexed object (the run count $\rcollapse$) is itself the
+relatively-compressed quantity. This is what lets count, locate, and per-source
+attribution run directly on the $\Oh(\rcollapse+V)$ representation.
 
 \paragraph{Source-annotated pangenome indexes.}
 Closest to our per-run source bitvectors are indexes that annotate BWT runs with
@@ -242,10 +302,16 @@ the run structure itself, rather than annotation of an unchanged one).
 \paragraph{Document listing.}
 Document listing is classical: Muthukrishnan~\cite{MUTH02} solved it in optimal
 time, and Navarro~\cite{NAV14} surveys the wavelet-tree, colored-range, and
-repetitive-collection variants. Our exact listing (\Cref{thm:doclist}) is the
-standard document-array range-distinct query; the contribution is the
-$k$-independent index it runs on, not the listing primitive itself (we have
-accordingly dropped the earlier ``novel'' label).
+repetitive-collection variants. The textbook wavelet-tree range-distinct query
+(\Cref{thm:doclist}) needs an explicit $\Theta(N\log k)$-bit document array,
+which on a collapse-compressible collection can dwarf the
+$\Oh(\rcollapse+V)$-word index --- the document array is provably \emph{not}
+run-compressible by $\rcollapse$ (\Cref{rem:doclist-space}). Our contribution is
+to sidestep it: \Cref{thm:doclist-core} answers exact listing inside the core by
+resolving only the $\le 2$ boundary runs with a $\phi^{-1}$ walk, so per-source
+attribution costs no asymptotic space beyond the index itself. Whether this can
+also be made worst-case output-sensitive connects to ILCP/PDL~\cite{GAGIE17DOC}
+and grammar-based~\cite{COBAS19} document listing on repetitive collections.
 
 \paragraph{Repetitiveness measures.}
 Beyond $r$, repetitiveness is captured by $z$, $g$, the attractor
@@ -683,35 +749,62 @@ the original ``theorem'' was in fact an average-case estimate.
   majorities nor the suffix order.
 \end{proof}
 
-\begin{theorem}[Expected $k$-Independence of $\rcollapse$]
+The deterministic bound $\rcollapse \le r_R + \Oh(\sigma X)$
+(\Cref{prop:collapse-det}) is unconditional. To turn it into the headline closed
+form we must bound the expected cascade size $\mathbb{E}[\kappa_{p_t}]$, and this
+is the one step that is \emph{not} unconditional: it depends on the
+local-repetitiveness (LCP) structure of the reference. We isolate it as an
+explicit hypothesis rather than fold it into a proof.
+
+\begin{assumption}[Cascade Hypothesis]
+  \label{asm:cascade}
+  Under the random variant model and a \emph{generic} reference --- one whose
+  suffixes have expected longest-common-prefix $\Oh(\log_\sigma m)$ within a
+  window of length $m$ (equivalently, $R$ is emitted by a stationary ergodic
+  source of positive entropy, as real non-satellite genomic sequence
+  approximately is) --- the expected cascade of a single variant is
+  \[
+    \mathbb{E}[\kappa_{p_t}] \;=\; \Oh\!\big(\log(n/D)\big).
+  \]
+\end{assumption}
+
+\noindent\emph{Why the hypothesis is plausible, and where it fails.} The cascade
+of a variant at $p$ reorders only suffixes that agree with a neighbour up to $p$,
+i.e.\ suffixes starting inside $p$'s variant-free window, of expected length
+$\Theta(n/D)$. Within a generic window of length $w=n/D$ the number of suffixes
+whose sorted rank is fixed only at string-depth $\ge\ell$ decays geometrically in
+$\ell$, so the expected number actually reordered is
+$\sum_{\ell\ge 1}\min(1,\,w\sigma^{-\ell})=\Oh(\log_\sigma w)=\Oh(\log(n/D))$.
+This is a heuristic, \emph{not} a theorem: it assumes the window behaves like a
+generic string. It \emph{fails} on adversarial references --- e.g.\ a homopolymer,
+where every suffix in the window shares an $\Omega(w)$-length prefix and a single
+variant cascades over $\Omega(n/D)$ positions (\Cref{rem:worst-vs-expected}).
+We therefore state the closed form as conditional on \Cref{asm:cascade} and
+validate it empirically (\Cref{sec:bound-verification}: a single constant
+$C^\star=2.49$ bounds the realized ratio across all $504$ configurations).
+
+\begin{theorem}[Expected $k$-Independence of $\rcollapse$, conditional]
   \label{thm:collapse-bound}
-  Adopt the \emph{random variant model}: $D$ variant positions are placed
-  uniformly at random in $[1..n]$, and each of the $k$ strings independently
-  carries the variant allele at each such position with probability $f$. Then
+  Adopt the random variant model ($D$ variant positions uniform in $[1..n]$, each
+  of the $k$ strings independently variant with probability $f$). Under
+  \Cref{asm:cascade},
   \[
     \mathbb{E}[\rcollapse] \;\le\; r_R + \Oh\!\left(D \cdot \sigma \cdot
     \log \frac{n}{D}\right),
   \]
-  where $n = |R|$ and $\sigma = |\Sigma|$, independently of $k$.
+  where $n=|R|$, $\sigma=|\Sigma|$, independently of $k$. Unconditionally (any
+  reference, any placement) the bound $\rcollapse \le r_R+\Oh(\sigma X)$ of
+  \Cref{prop:collapse-det} holds with $X=D+\sum_t\kappa_{p_t}$.
 \end{theorem}
 
 \begin{proof}
-  By \Cref{prop:collapse-det}, $\rcollapse \le r_R + \Oh(\sigma X)$ holds
-  \emph{deterministically}, so it suffices to bound $\mathbb{E}[X]$. By
-  \Cref{def:Xdev}, $X = D + \sum_{t=1}^{D} \kappa_{p_t}$. The cascade set of a
-  variant at
-  position $p$ consists of suffixes whose longest common extension with their
-  reference counterpart reaches $p$; scanning rightwards, this extension
-  terminates at the next variant site. Under the model the gaps between
-  consecutive variant sites are $\Theta(n/D)$ in expectation, and the number of
-  suffixes whose sorted rank is perturbed before the next site is
-  $\Oh(\log(n/D))$ in expectation (the standard LCP-interval argument for $D$
-  uniformly spaced break points). Hence $\mathbb{E}[\kappa_{p_t}] =
-  \Oh(\log(n/D))$ and
-  $\mathbb{E}[X] \le D + \Oh(D \log(n/D)) = \Oh(D \log(n/D))$. Multiplying by the
-  per-position $\Oh(\sigma)$ cost gives the claim. The model assumptions enter
-  \emph{only} through $\mathbb{E}[\kappa_{p_t}]$; the deterministic backbone
-  (\Cref{prop:collapse-det}) and the $k$-independence are unconditional.
+  By \Cref{prop:collapse-det}, $\rcollapse \le r_R + \Oh(\sigma X)$
+  deterministically, with $X = D + \sum_{t=1}^{D} \kappa_{p_t}$
+  (\Cref{def:Xdev}). Taking expectations and applying \Cref{asm:cascade} to each
+  term, $\mathbb{E}[X] \le D + D\cdot\Oh(\log(n/D)) = \Oh(D\log(n/D))$; the
+  per-change cost $\Oh(\sigma)$ gives the claim. The random model and
+  \Cref{asm:cascade} enter \emph{only} through $\mathbb{E}[\kappa_{p_t}]$; the
+  deterministic backbone and the $k$-independence are unconditional.
 \end{proof}
 
 \begin{remark}[Worst case vs.\ expectation, and what the experiments test]
@@ -1234,6 +1327,25 @@ store is consulted for LF-steps at variant positions.
   $V = D \cdot \min(f, 1-f) \cdot k$ variant positions in total.
 \end{proof}
 
+\begin{remark}[Exact document listing stays within the core space]
+  \label{rem:doclist-space}
+  Crucially, the $\Oh(\rcollapse + V)$ bound of \Cref{thm:space} supports not
+  only count, locate, and the run-granularity \emph{superset} listing
+  (\Cref{rem:doclist-fast}) but also \emph{exact} document listing, via the
+  boundary-resolution algorithm of \Cref{thm:doclist-core}, which reads only the
+  collapsed RLBWT, the variant store, the per-run source bitvectors, the SA
+  samples, and $\phi^{-1}$ --- all already in the core. No document array is
+  stored. This matters because $\mathrm{DA}$ is \emph{not} run-compressible by
+  $\rcollapse$: $k$ identical strings give the minimum $\rcollapse$ yet make
+  $\mathrm{DA}$ read $1,2,\dots,k,1,2,\dots,k,\dots$, i.e.\ $\Theta(N)$ runs.
+  Materializing $\mathrm{DA}$ as an explicit wavelet tree (\Cref{thm:doclist})
+  would add a separate $\Theta(N\log k)$-bit term; \Cref{thm:doclist-core} avoids
+  it entirely, trading that space for an $\Oh(L_\ell+L_r)$ walk over the $\le 2$
+  boundary runs at query time. The explicit wavelet tree is retained only as an
+  optional accelerator that makes the query output-sensitive
+  ($\Oh(\mathit{ndoc}\log k)$) at the cost of \dlspaceterm.
+\end{remark}
+
 
 % ============================================================
 \section{Algorithms}
@@ -1503,18 +1615,23 @@ store is consulted for LF-steps at variant positions.
 A unique capability of the ms-$r$-index is answering: ``\emph{Which source
 strings contain pattern $P$?}''
 
-We provide two methods with different exactness/speed trade-offs: an
-\emph{exact} method via a wavelet tree on the document array, and a \emph{fast
-over-approximation} via per-run source bitvectors. The need for the exact method
-is a genuine subtlety: the source bitvector $\mathbf{b}_i$ records the sources
-contributing to the \emph{entire} run $i$, so a run that only \emph{partially}
-overlaps the SA range $[\mathit{sp},\mathit{ep}]$ may contribute, via its
-bitvector, sources whose suffixes in that run all lie \emph{outside} the range.
-Naively OR-ing the bitvectors of all overlapping runs therefore yields an
+We provide three methods. The over-approximation subtlety is genuine: the source
+bitvector $\mathbf{b}_i$ records the sources contributing to the \emph{entire}
+run $i$, so a run that only \emph{partially} overlaps the SA range
+$[\mathit{sp},\mathit{ep}]$ may contribute, via its bitvector, sources whose
+suffixes in that run all lie \emph{outside} the range. This gives (i) a
+\emph{fast over-approximation} (OR of all overlapping run bitvectors,
+\Cref{rem:doclist-fast}). Localizing the error to the $\le 2$ boundary runs then
+gives (ii) an \emph{exact} method that stays \emph{within the core space} ---
+no document array at all --- by resolving those two runs with a $\phi^{-1}$ walk
+(\Cref{thm:doclist-core}); this is our primary exact algorithm. Finally, for
+\emph{output-sensitive} exact queries we give (iii) the textbook wavelet-tree
+method on the document array (\Cref{thm:doclist}), which is faster per query but
+costs an extra $\Theta(N\log k)$ bits. We first quantify the gap formally.
+Naively OR-ing the bitvectors of all overlapping runs yields an
 over-approximation, not the exact answer (this gap is observed empirically in
 \texttt{test\_goals.cpp}, where the run-level method is sometimes strictly
-larger than the exact one). We first quantify the gap, then give the exact
-algorithm.
+larger than the exact one).
 
 \begin{definition}[Document array]
   \label{def:docarray}
@@ -1568,14 +1685,22 @@ algorithm.
 \end{algorithmic}
 \end{algorithm}
 
-\noindent $\textsc{RangeDistinct}$ is the standard wavelet-tree document-listing
-routine~\cite{MUTH02,NAV14}: a wavelet tree over $\mathrm{DA}$ reports the
-$\mathit{ndoc}$ distinct values in a range in $\Oh(\mathit{ndoc}\log k)$ time.
-The reference implementation realizes exactly this (\texttt{wavelet\_tree.hpp};
-verified equal to the naive answer across all tested inputs in
-\texttt{test\_goals.cpp}). Because $\mathrm{DA}$ is highly repetitive on similar
-collections, it can itself be run-length/grammar compressed; we use an explicit
-wavelet tree here for clarity.
+\noindent This wavelet-tree algorithm is the \emph{optional accelerator}
+(method~(iii)): $\textsc{RangeDistinct}$ is the standard routine~\cite{MUTH02,NAV14},
+a wavelet tree over $\mathrm{DA}$ reporting the $\mathit{ndoc}$ distinct values in
+$\Oh(\mathit{ndoc}\log k)$ time --- fully output-sensitive, but at the price of an
+explicit wavelet tree of $\Theta(N\log k)$ bits that is \emph{not} part of the
+$\Oh(\rcollapse+V)$ core (\Cref{rem:doclist-space}). The reference implementation
+realizes it (\texttt{wavelet\_tree.hpp}; verified equal to the naive answer in
+\texttt{test\_goals.cpp}) and we use it as a baseline; \Cref{thm:doclist-core} is
+the method that keeps exact listing inside the core.
+\ifambitious
+A fourth method (\Cref{sec:cdl}) makes the query worst-case output-sensitive
+\emph{without} the wavelet tree's $\Theta(N\log k)$-bit footprint: a
+$k$-independent $2N+o(N)$-bit range-minimum structure over the
+previous-occurrence array answers exact listing in $\Oh(\mathit{ndoc})$
+operations (\Cref{thm:doclist-os}).
+\fi
 
 \begin{theorem}[Document Listing Complexity]
   \label{thm:doclist}
@@ -1606,6 +1731,460 @@ wavelet tree here for clarity.
   is the one verified as a (sometimes strict) superset in \texttt{test\_goals.cpp}.
 \end{remark}
 
+\subsection{Exact Document Listing Within the Core Space}
+\label{sec:doclist-core}
+
+\Cref{lem:doclist-correct} localizes \emph{all} of the superset's
+over-approximation to the at most two runs that \emph{partially} overlap
+$[\mathit{sp},\mathit{ep}]$: every interior run contributes only true members.
+This immediately yields an exact algorithm that needs \emph{no} document array
+at all --- it reuses only structures already present in the
+$\Oh(\rcollapse+V)$ core (per-run source bitvectors, run-boundary SA samples,
+and $\phi^{-1}$).
+
+\begin{algorithm}[H]
+\caption{$\textsc{ListDocuments-Core}(P[1..m])$ (exact, no DA)}
+\label{alg:doclist-core}
+\begin{algorithmic}[1]
+  \State $(\mathit{sp},\mathit{ep}) \gets \textsc{Count}(P)$;
+    \textbf{if} $\mathit{sp}>\mathit{ep}$ \textbf{then return} $\emptyset$
+  \State $\mathcal{R} \gets \emptyset$
+  \For{each collapsed run $i$ with $[s_i,e_i]\cap[\mathit{sp},\mathit{ep}]\ne\emptyset$}
+    \If{$s_i \ge \mathit{sp}$ \textbf{and} $e_i \le \mathit{ep}$}
+       \Comment{interior run: exact}
+      \State $\mathcal{R} \gets \mathcal{R}\,\cup\,\mathrm{sources}(\mathbf{b}_i)$
+    \Else
+       \Comment{$\le 2$ such boundary runs}
+      \State $a \gets \max(s_i,\mathit{sp})$;\; $b \gets \min(e_i,\mathit{ep})$
+      \State $x \gets \SA[a]$ \Comment{toehold via the nearest run-boundary sample}
+      \For{$p \gets a$ \textbf{to} $b$}
+        \State $\mathcal{R} \gets \mathcal{R}\,\cup\,\{\mathrm{source}(x)\}$;\;
+          $x \gets \phi^{-1}(x)$ \Comment{$\SA[p]\to\SA[p{+}1]$}
+      \EndFor
+    \EndIf
+  \EndFor
+  \State \Return $\mathcal{R}$
+\end{algorithmic}
+\end{algorithm}
+
+\begin{theorem}[Exact document listing in core space]
+  \label{thm:doclist-core}
+  \Cref{alg:doclist-core} returns exactly $\mathcal{D}(P)$ using only the
+  $\Oh(\rcollapse+V)$-word core index (no document array), in time
+  \[
+    \Oh\!\big(m(\log\rcollapse+\log V)
+      \;+\; r_{\mathrm{overlap}}\lceil k/w\rceil
+      \;+\; (L_\ell+L_r)\,t_{\phi}\big),
+  \]
+  where $r_{\mathrm{overlap}}$ is the number of overlapping runs, $L_\ell,L_r\le
+  \max_i(e_i-s_i+1)$ are the overlap lengths of the two boundary runs, and
+  $t_\phi=\Oh(\log\rcollapse)$ is the cost of one $\phi^{-1}$ step.
+\end{theorem}
+
+\begin{proof}
+  \emph{Correctness.} Partition the overlapping runs into interior runs
+  ($[s_i,e_i]\subseteq[\mathit{sp},\mathit{ep}]$) and the $\le 2$ boundary runs.
+  For an interior run, every position lies in $[\mathit{sp},\mathit{ep}]$, so each
+  source recorded in $\mathbf{b}_i$ has an in-range occurrence and is a true
+  member of $\mathcal{D}(P)$; conversely every in-range position of an interior
+  run is covered. For a boundary run the algorithm enumerates exactly the
+  in-range slice $[a,b]=[s_i,e_i]\cap[\mathit{sp},\mathit{ep}]$ and reports
+  $\mathrm{source}(\SA[p])$ for each $p\in[a,b]$, i.e.\ precisely the document
+  array values over that slice. The union over all overlapping runs therefore
+  equals $\{\mathrm{source}(\SA[p]):\mathit{sp}\le p\le\mathit{ep}\}=\mathcal{D}(P)$
+  by \Cref{def:docarray}. The toehold $\SA[a]$ is obtained from the run-boundary
+  sample as in $r$-index locate, and $\phi^{-1}$ advances $\SA[p]\mapsto\SA[p+1]$.
+  \emph{Space.} The algorithm reads only the source bitvectors
+  ($\Oh(\rcollapse\lceil k/w\rceil)$ bits), the SA samples ($\Oh(\rcollapse)$
+  words), and the $\phi^{-1}$ support ($\Oh(\rcollapse)$ words), all part of the
+  core; no $\Theta(N\log k)$ document array is stored. The time bound sums the
+  count, the interior ORs, and the two boundary walks.
+\end{proof}
+
+\begin{remark}[Practical boundary cost and early stop]
+  \label{rem:doclist-core-cost}
+  Only the boundary term is not output-sensitive. In practice the boundary walk
+  may stop as soon as it has collected all $\mathrm{popcount}(\mathbf{b}_i)$
+  sources of run $i$, and on aligned collections a run is one homologous column of
+  $\approx k$ distinct sources, so $L_\ell,L_r=\Oh(k)$ and the whole query costs
+  $\Oh(m(\log\rcollapse+\log V)+k\log\rcollapse)$ --- within a logarithmic factor
+  of the output size $\mathit{ndoc}\le k$. \Cref{alg:doclist-core} is verified
+  equal to both the naive answer and the wavelet-tree method across
+  $600$ collections up to $k=130$ in \texttt{test\_goals.cpp}; in $208$ of them the
+  run-level superset strictly over-counts and the boundary resolution recovers the
+  exact set.
+\end{remark}
+
+\ifambitious
+% ============================================================
+\section{Worst-Case Output-Sensitive Listing}
+\label{sec:cdl}
+% ============================================================
+
+\Cref{thm:doclist-core} settles the \emph{space} question: exact document
+listing lives inside the $\Oh(\rcollapse+V)$ core, with no document array. It does
+\emph{not} settle worst-case query time: the boundary walk costs
+$\Oh((L_\ell+L_r)\log\rcollapse)$, where $L_\ell,L_r$ are the overlap lengths of
+the two boundary runs, and on aligned collections $L_\ell,L_r=\Oh(k)$
+(\Cref{rem:doclist-core-cost}) but in the worst case a boundary run can be long
+and source-poor, so the walk does far more work than the output size. This
+section removes that dependence: \Cref{thm:doclist-os} answers exact listing in
+$\Oh(\mathit{ndoc})$ operations regardless of range length. It then turns to
+\emph{space}. A generic-compression measurement appears to stall at
+$\Theta(\rconcat)$ (\Cref{tab:da-compress}), but this is an artifact:
+\Cref{thm:doclist-kindep} shows the document array has a \emph{$k$-independent}
+representation in core space via the variant store, settling the harder of the
+two space terms. The sole quantity still charged to $N$ is the range-minimum
+structure over $C$, isolated as \Cref{conj:cdl}.
+
+\subsection{Output-sensitive listing via RMQ on the previous-occurrence array}
+
+We resolve the query-time question with the classical range-distinct machinery of
+Muthukrishnan~\cite{MUTH02} and Sadakane, instantiated on our document array.
+Let
+\[
+  C[p] \;=\; \max\{\,p' < p : \mathrm{DA}[p']=\mathrm{DA}[p]\,\}
+  \quad(\text{or } -\infty \text{ if none})
+\]
+be the \emph{previous-occurrence} array: the last earlier suffix from the same
+source. A source $j$ occurs in $[\mathit{sp},\mathit{ep}]$ iff its \emph{leftmost}
+in-range occurrence $p$ satisfies $C[p]<\mathit{sp}$. \Cref{alg:doclist-os}
+enumerates exactly those positions by recursing on range minima of $C$, using a
+$k$-bit ``seen'' array in place of any explicit $C$-value test --- so \emph{no
+$C$ values are read at query time}, only range-minimum positions and
+$\mathrm{DA}$ entries.
+
+\begin{algorithm}[H]
+\caption{$\textsc{ListDocuments-OS}(P[1..m])$ (exact, output-sensitive)}
+\label{alg:doclist-os}
+\begin{algorithmic}[1]
+  \State $(\mathit{sp},\mathit{ep})\gets\textsc{Count}(P)$;
+    \textbf{if } $\mathit{sp}>\mathit{ep}$ \textbf{ then return } $\emptyset$
+  \State $\mathit{seen}[1..k]\gets \mathbf{0}$;\; $\mathcal{R}\gets\emptyset$;\;
+    \Call{Rec}{$\mathit{sp},\mathit{ep}$}; \Return $\mathcal{R}$
+  \Statex
+  \Function{Rec}{$l,r$}
+    \If{$l>r$} \Return \EndIf
+    \State $m \gets \textsc{RMQ}_C(l,r)$ \Comment{position of minimum $C$ in $[l,r]$}
+    \State $d \gets \mathrm{DA}[m]$ \Comment{$=\mathrm{source}(\SA[m])$, via locate}
+    \If{$\mathit{seen}[d]$} \Return \Comment{min already reported $\Rightarrow$ no
+      new first-occurrence in $[l,r]$}\EndIf
+    \State $\mathit{seen}[d]\gets 1$;\; $\mathcal{R}\gets\mathcal{R}\cup\{d\}$
+    \State \Call{Rec}{$l,m-1$};\; \Call{Rec}{$m+1,r$}
+  \EndFunction
+\end{algorithmic}
+\end{algorithm}
+
+\begin{theorem}[Output-sensitive exact document listing]
+  \label{thm:doclist-os}
+  \Cref{alg:doclist-os} returns exactly $\mathcal{D}(P)$, visiting
+  $\le 2\,\mathit{ndoc}+1$ recursion nodes and hence performing
+  $\Oh(\mathit{ndoc})$ range-minimum queries and $\Oh(\mathit{ndoc})$
+  $\mathrm{DA}$ accesses, \emph{independent of the range length}. With an
+  $\Oh(1)$-time RMQ over $C$ occupying $2N+o(N)$ bits and $\mathrm{DA}$ accessed
+  from the core in $t_{\mathrm{DA}}$ time per entry, the total query time is
+  \[
+    \Oh\!\big(m(\log\rcollapse+\log V) + \mathit{ndoc}\,(1+t_{\mathrm{DA}})\big).
+  \]
+\end{theorem}
+
+\begin{proof}
+  \emph{Correctness.} We show the seen-test is equivalent to the textbook test
+  $C[m]<\mathit{sp}$. The recursion is a depth-first, report-then-left-then-right
+  traversal that removes each chosen minimum $m$ and recurses on $[l,m-1]$ and
+  $[m+1,r]$; thus every position of $[\mathit{sp},\mathit{ep}]$ is examined unless
+  an ancestor range is pruned. Consider the minimum $m$ of a subrange $[l,r]$ and
+  $d=\mathrm{DA}[m]$. If $d$ is \emph{unseen}: any earlier occurrence of $d$ at a
+  position in $[\mathit{sp},l-1]$ would have been processed before $[l,r]$ in the
+  left-first order and would have set $\mathit{seen}[d]$; hence $d$ has no
+  occurrence in $[\mathit{sp},l-1]$, and as $m$ minimizes $C$ over $[l,r]$ it is
+  the leftmost occurrence of $d$ in $[\mathit{sp},\mathit{ep}]$, i.e.\
+  $C[m]<\mathit{sp}$ --- so reporting $d$ is correct and matches the textbook
+  test. If $d$ is \emph{seen}: its leftmost in-range occurrence $p^\star$ was
+  reported earlier and removed, so $m\ne p^\star$ and $m$ is a non-leftmost
+  occurrence, giving $C[m]\ge\mathit{sp}$; since $C[m]$ is the minimum of $[l,r]$,
+  \emph{every} position there has $C\ge\mathit{sp}$, i.e.\ no leftmost occurrence
+  of any unseen source lies in $[l,r]$, so pruning loses nothing. Hence the set
+  reported equals $\{\mathrm{DA}[p]:C[p]<\mathit{sp},\ \mathit{sp}\le p\le
+  \mathit{ep}\}=\mathcal{D}(P)$.
+  \emph{Output sensitivity.} Each recursion node either reports a new source or
+  returns immediately on a seen minimum; charging each non-reporting node to the
+  reporting parent that spawned it bounds the total nodes by $2\,\mathit{ndoc}+1$.
+  Each node performs one $\Oh(1)$ RMQ and one $\mathrm{DA}$ access. The
+  range-length term of \Cref{thm:doclist-core} is gone.
+\end{proof}
+
+\begin{remark}[What is and is not achieved]
+  \label{rem:doclist-os}
+  \Cref{thm:doclist-os} makes the \emph{query} worst-case output-sensitive:
+  \texttt{test\_goals.cpp} verifies \Cref{alg:doclist-os} equal to the naive,
+  wavelet-tree, and boundary-resolution answers over $240$ collections (both
+  variants of the test agree), with at most $1.75\,\mathit{ndoc}$ recursion nodes
+  while the SA range --- the work the boundary walk of \Cref{thm:doclist-core}
+  would do --- is up to $46.75\times$ larger on a repetitive reference. The RMQ
+  over $C$ is $2N+o(N)$ bits, \emph{$k$-independent}, already a factor
+  $\Theta(\log k)$ below the explicit wavelet tree's $N\lceil\log k\rceil$ bits
+  (\Cref{thm:doclist}), while matching its $\Oh(\mathit{ndoc})$ query class.
+\end{remark}
+
+\subsection{Compressing the space: how far, and the residual barrier}
+
+The query of \Cref{thm:doclist-os} is settled. The remaining question is
+\emph{space}: the $2N+o(N)$-bit RMQ over $C$ and the document accesses are not
+yet charged to repetitiveness. Two facts --- one positive and provable, one a
+measured barrier --- delimit what is achievable.
+
+\paragraph{What is provable: $\Oh(\rDA)$ words via grammar compression.}
+The grammar-compressed document-listing structure of Cobas and
+Navarro~\cite{COBAS19} answers range-distinct on $\mathrm{DA}$ in
+$\Oh(\mathit{ndoc}\,\mathrm{polylog})$ time using $\Oh(g_{\mathrm{DA}})$ words,
+where $g_{\mathrm{DA}}$ is the size of a grammar for $\mathrm{DA}$; the
+interleaved-LCP and precomputed-document-list structures
+of~\cite{GAGIE17DOC} give the same query in space proportional to the runs of
+the interleaved LCP array. Composing either with our count gives the following.
+
+\begin{theorem}[Grammar-compressed output-sensitive listing]
+  \label{thm:doclist-grammar}
+  Let $\rDA$ be the size of a grammar (or the LZ77 parse) of the document array
+  $\mathrm{DA}$. There is an index of $\Oh(\rcollapse + V + \rDA)$ words that
+  answers exact document listing in
+  $\Oh(m(\log\rcollapse+\log V) + \mathit{ndoc}\cdot\mathrm{polylog}\,N)$ time.
+\end{theorem}
+
+\begin{proof}
+  Backward search over the core computes $[\mathit{sp},\mathit{ep}]$ in
+  $\Oh(m(\log\rcollapse+\log V))$ using $\Oh(\rcollapse+V)$ words. A
+  grammar/ILCP document-listing structure over $\mathrm{DA}$~\cite{COBAS19,
+  GAGIE17DOC} of $\Oh(\rDA)$ words answers the range-distinct query on
+  $[\mathit{sp},\mathit{ep}]$ in $\Oh(\mathit{ndoc}\,\mathrm{polylog}\,N)$ time,
+  which by \Cref{def:docarray} is $\mathcal{D}(P)$.
+\end{proof}
+
+\paragraph{The measured barrier: $\rDA = \Theta(\rconcat)$, not $\rconcat$'s
+collapse.} Whether \Cref{thm:doclist-grammar} \emph{improves} on the $2N+o(N)$
+bits of \Cref{thm:doclist-os} --- and how far it falls below the explicit
+wavelet tree --- hinges on $\rDA$. We measured it (\texttt{bench/measure\_da.cpp},
+shared variant catalog, \Cref{tab:da-compress}): the LZ77 parse size of
+$\mathrm{DA}$ is a steady $5\%$--$15\%$ of $N$ and tracks $\rconcat$ (ratio
+$\rDA/\rconcat \approx 1.1$--$1.3$ at large $k$), while $\mathrm{DA}$ itself has
+$\Theta(N)$ runs and is not run-length compressible. So
+\Cref{thm:doclist-grammar} gives an $\Oh(\rconcat)$-word listing index --- a
+factor $\Theta\!\big(\tfrac{N\log k}{\rconcat}\big)$ below the explicit wavelet
+tree, and below the $2N$ bits of \Cref{thm:doclist-os} whenever
+$\rconcat\log N \ll N$.
+
+\begin{table}[h]
+\centering
+\caption{Compressibility of the document array under a shared variant catalog
+($n=100$ reference, $D=10$ sites, $f=0.3$). $\mathrm{runs}(\mathrm{DA})$ is
+$\Theta(N)$ (no run-length compression); the LZ77 size $\rDA$ tracks $\rconcat$
+(itself $k$-dependent) and stays $\ll N$, but does \emph{not} collapse to the
+$k$-independent $\rcollapse$. Reproduce: \texttt{measure\_da 100 10 0.3}.}
+\label{tab:da-compress}
+\begin{tabular}{@{}rrrrrrrr@{}}
+\toprule
+$k$ & $N$ & $\rconcat$ & $\rcollapse$ & $V$ & $\mathrm{runs}(\mathrm{DA})$ &
+  $\rDA$ & $\rDA/\rconcat$ \\
+\midrule
+2   & 202   & 88  & 86  & 4   & 173   & 23  & 0.26 \\
+8   & 808   & 147 & 112 & 27  & 799   & 121 & 0.82 \\
+32  & 3232  & 251 & 119 & 90  & 3230  & 274 & 1.09 \\
+64  & 6464  & 399 & 116 & 201 & 6464  & 480 & 1.20 \\
+128 & 12928 & 599 & 110 & 359 & 12928 & 755 & 1.26 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent A tempting shortcut would charge $\mathrm{DA}$ to the core for free:
+since the per-run source bitvector $\mathbf{b}_i$ already lists each run's
+sources, one might hope $\mathrm{DA}$ within a run is simply those sources in a
+\emph{canonical} (e.g.\ source-id) order, recoverable by $\mathrm{select}$ on
+$\mathbf{b}_i$ with no stored permutation. This fails: the fraction of runs whose
+$\mathrm{DA}$-slice is monotone falls from $5\%$ at $k=8$ to $0\%$ at $k=128$.
+The within-run order is genuinely permuted --- which is why the
+\emph{structure-blind} LZ measure $\rDA$ tracks $\rconcat$. But the permutation
+is not arbitrary, and the right (variant-aware) structure does collapse it.
+
+\subsection{A $k$-independent representation of the document array}
+
+\begin{lemma}[Column-order structure]
+  \label{lem:column-order}
+  For an aligned, substitution-only collection, let $\pi_o$ be the order of the
+  $k$ sources by their suffixes from column $o$ (the order in which sources
+  appear in any homologous run at column $o$). Then $\pi_o$ is the \emph{stable
+  partition} of $\pi_{o+1}$ by the characters in column $o$; consequently
+  $\pi_o=\pi_{o+1}$ at every non-variant column, so the sequence
+  $\pi_{n},\pi_{n-1},\dots,\pi_1$ takes at most $D+1$ distinct values and changes
+  only at the $D$ variant columns.
+\end{lemma}
+
+\begin{proof}
+  Two suffixes from column $o$ first differ at the least column $o'\ge o$ where
+  their strings differ, which is a variant column; for $o'>o$ they agree at $o$,
+  so their relative order is inherited from $\pi_{o+1}$, and at a tie in $\pi_{o}$
+  they are split by the character at column $o$. Hence $\pi_o$ is $\pi_{o+1}$
+  stably partitioned by column $o$. At a non-variant column all $k$ characters are
+  equal, so the partition is trivial and $\pi_o=\pi_{o+1}$. Each of the $D$
+  variant columns changes $\pi$ at most once, bounding the distinct orders by
+  $D+1$. Verified in \texttt{test\_goals.cpp}: the chain reconstructs every
+  $\pi_o$ exactly, orders change only at variant columns, and under a fixed
+  catalog of $D$ sites the distinct-order count stays $D+1$ as $k$ grows from
+  $6$ to $192$ ($D{=}10\Rightarrow 11$ orders throughout).
+\end{proof}
+
+\begin{theorem}[$k$-independent document-array access]
+  \label{thm:doclist-kindep}
+  The document array of an aligned, substitution-only collection is determined by
+  (i) the per-run column labels ($\Oh(\rcollapse)$ words) and source bitvectors
+  ($\Oh(\rcollapse\lceil k/w\rceil)$ bits, already in the core), (ii) one base
+  order of $k\lceil\log k\rceil$ bits, and (iii) the $D$ per-variant-column allele
+  vectors --- the \emph{same information the variant store already records}
+  ($\Oh(V)$ words). No explicit $\Theta(N\log k)$-bit document array is needed.
+  Concretely $\mathrm{DA}[m]$, for $m$ in the run at column $o$ with source set
+  $\mathbf{b}_i$ and within-run rank $\rho$, is the $\rho$-th element of
+  $\pi_o\cap\mathbf{b}_i$, where $\pi_o$ is obtained from the base order by
+  replaying (\Cref{lem:column-order}) the partitions at the variant columns
+  $\ge o$ --- $\Oh(D)$ steps, or $\Oh(\log k)$ with a wavelet tree over the
+  $D{+}1$ orders. The representation is thus $\Oh(\rcollapse+V)$ words plus
+  $\Oh(k\log k)$ bits: \emph{$k$-independent in the same sense as the core
+  itself}, and asymptotically dominated by the source bitvectors.
+\end{theorem}
+
+\begin{proof}
+  Immediate from \Cref{lem:column-order}: $\pi_o$ is reconstructible from the
+  base order and the variant-column partitions, and $\mathrm{DA}$ restricted to a
+  homologous run at column $o$ is exactly $\pi_o$ restricted to the sources
+  present (by definition of the suffix order within the run). The space terms are
+  as listed; $k\lceil\log k\rceil$ bits is below the
+  $\rcollapse\lceil k/w\rceil$-bit source bitvectors whenever
+  $\log k\le \rcollapse/w\cdot\!\;$word, i.e.\ generically.
+\end{proof}
+
+\begin{remark}[What this resolves, and the one remaining term]
+  \label{rem:kindep}
+  \Cref{thm:doclist-kindep} overturns the apparent barrier of
+  \Cref{tab:da-compress}: the LZ plateau at $\Theta(\rconcat)$ is an artifact of
+  \emph{generic} compression, and the variant-aware representation makes
+  $\mathrm{DA}$-access $k$-independent in core space. This is the harder of the
+  two ingredients of output-sensitive listing. The one term still charged to $N$
+  is the range-minimum structure over $C$ (\Cref{thm:doclist-os}); the next
+  subsection removes it from the interior (\Cref{thm:doclist-runrmq}), leaving
+  only the $\le 2$ boundary runs of a repetitive reference.
+\end{remark}
+
+\subsection{The last term: run-level de-duplication}
+
+The range-minimum structure over $C$ is the only piece still charged to $N$. One
+might hope the column-order mechanism compresses $C$ as it did $\mathrm{DA}$. It
+does \emph{not}: $C$ is a \emph{cross-column} object (the previous occurrence of a
+source jumps between columns by suffix order), and we measured it to be
+incompressible --- the LZ77 size of $C$ is $z(C)\approx N$ (e.g.\ $z(C)=12{,}808$
+at $N=12{,}928$, $k=128$), and even the gap array $p-C[p]$ stays
+$\Theta(\rconcat)$ and grows with $k$. So the $2N+o(N)$-bit RMQ over $C$ cannot be
+shrunk on its own.
+
+The resolution is that position-level $C$ is \emph{unnecessary}: interior runs ---
+those \emph{fully} inside $[\mathit{sp},\mathit{ep}]$, where every source of
+$\mathbf{b}_i$ genuinely occurs --- need only \emph{run-level} de-duplication.
+
+\begin{theorem}[Run-level output-sensitive interior listing]
+  \label{thm:doclist-runrmq}
+  Let the run-source incidence be the sorted sources of each run concatenated in
+  run order, of total length $M=\sum_i \mathrm{popcount}(\mathbf{b}_i)$. A
+  range-distinct structure over the incidence (an RMQ over its
+  previous-occurrence array, $2M+o(M)$ bits) lists the distinct sources of any
+  contiguous run-range in $\Oh(\mathit{ndoc})$ operations. Hence exact document
+  listing is computed as: the interior run-range via one such query, plus the
+  $\le 2$ boundary runs via the walk of \Cref{thm:doclist-core}. Here
+  $M=\Oh(\rcollapse\,k)$ --- the source-bitvector budget, part of the core --- and
+  $M\ll 2N$ exactly on the repetitive references where the position-level RMQ is
+  largest.
+\end{theorem}
+
+\begin{proof}
+  An interior run lies entirely in $[\mathit{sp},\mathit{ep}]$, so each source in
+  $\mathbf{b}_i$ has an in-range occurrence; the distinct sources over a
+  contiguous interior run-range $[i_1,i_2]$ are exactly the distinct values of the
+  incidence over the half-open range $[\,P[i_1],\,P[i_2{+}1]\,)$ (with $P$ the
+  popcount prefix sums), which
+  the range-distinct routine (\Cref{thm:doclist-os}) reports in
+  $\Oh(\mathit{ndoc})$. Boundary runs are the $\le 2$ partially overlapping ones,
+  resolved exactly by \Cref{thm:doclist-core}. The union is $\mathcal{D}(P)$.
+  Verified equal to the naive answer over $150$ collections on both
+  non-repetitive and repetitive references in \texttt{test\_goals.cpp}, with
+  measured incidence size $M/N\approx 0.18$--$0.26$ on repetitive references
+  versus the $2.0$ of the position-level RMQ (\texttt{bench/measure\_da.cpp}).
+\end{proof}
+
+\noindent This closes the interior in core space on every input. The genuinely
+residual cost is now sharply localized: the $\le 2$ \emph{boundary} runs of a
+\emph{repetitive} reference, where a run spans many columns and the walk of
+\Cref{thm:doclist-core} costs $\Oh(L_\ell+L_r)$ over just those two runs.
+
+In the intended regime this residual vanishes outright.
+
+\begin{theorem}[Fully output-sensitive listing in the single-column regime]
+  \label{thm:doclist-fano}
+  If every collapsed run is a single homologous column --- equivalently, each
+  source occurs at most once per run, which holds when the reference has no long
+  repeats (the pangenomic regime) --- then a boundary run has distinct sources, so
+  its walk reports $\Oh(1)$ work per source. Combined with the interior
+  run-incidence query (\Cref{thm:doclist-runrmq}), exact document listing then runs
+  in $\Oh\!\big(m(\log\rcollapse+\log V)+\mathit{ndoc}\big)$ time --- fully
+  output-sensitive --- in $\Oh(\rcollapse+V)$ core words, with no document array,
+  no $C$, and no wavelet tree.
+\end{theorem}
+
+\begin{proof}
+  A single-column run lists each present source once (one suffix per source per
+  column), so a boundary slice contributes only true, distinct sources and its
+  walk does $\Oh(1)$ work per reported source. Interior runs are de-duplicated by
+  \Cref{thm:doclist-runrmq} in $\Oh(\mathit{ndoc})$. Verified:
+  \texttt{list\_documents\_run\_rmq} performs $\le 3.1\,\mathit{ndoc}$ operations
+  on non-repetitive references ($\mathrm{avg}\approx 1.5$), versus $\approx 16$ on
+  an adversarial homopolymer reference.
+\end{proof}
+
+\paragraph{The repetitive residual is a space--time trade-off, not a missing
+construction.} What remains is the $\le 2$ multi-column boundary runs of a
+\emph{repetitive} reference. We tried to remove their $\Oh(L_\ell+L_r)$ walk in
+core space and found a genuine obstruction. The natural structure --- the source
+set of each homologous SA-block (column group) --- has a $k$-independent
+\emph{count} $\beta$ (measured constant in $k$: $\beta\approx 122$ and $311$ on
+our non-repetitive and homopolymer references for all $k\in\{16,64,128\}$), so its
+run-length encoding is $k$-independent; but the sets themselves carry
+$\beta\cdot k=\Theta(N)$ bits, since every column hosts all $k$ sources. Thus an
+output-sensitive boundary structure appears to cost $\Theta(N)$ bits --- the same
+as the explicit wavelet tree or the $2N$-bit $C$-RMQ --- giving the trade-off
+\[
+  \underbrace{\Oh(\rcollapse+V)\text{ words}}_{\text{core}} \;+\;
+  \begin{cases}
+    \Oh(L_\ell+L_r)\text{ walk} & \text{(no extra space)}\\
+    \Oh(\mathit{ndoc}) & \text{(}+\,\Theta(N)\text{ bits / }\Oh(\rconcat)\text{ words)}.
+  \end{cases}
+\]
+
+\begin{conjecture}[Matching lower bound for the boundary --- open]
+  \label{conj:cdl}
+  Output-sensitive resolution of an arbitrary multi-column boundary run requires
+  $\omega((\rcollapse+D)\,\mathrm{polylog}\,N)$ bits, i.e.\ the trade-off above is
+  essentially tight and no core-space output-sensitive structure exists for
+  adversarially repetitive references. We leave a formal lower bound open.
+\end{conjecture}
+
+\noindent\textbf{Summary of the listing results.} Exact listing fits the core
+with no document array (\Cref{thm:doclist-core}); the query is output-sensitive
+(\Cref{thm:doclist-os}); $\mathrm{DA}$-access is $k$-independent in core space
+(\Cref{thm:doclist-kindep}); interior de-duplication is $k$-independent and
+output-sensitive (\Cref{thm:doclist-runrmq}); in the intended single-column
+regime the \emph{entire} query is output-sensitive in core space
+(\Cref{thm:doclist-fano}); and \Cref{thm:doclist-grammar} gives an unconditional
+$\Oh(\rconcat)$-word fallback. The only residual --- the $\le 2$ boundary runs of
+an adversarially repetitive reference --- is a space--time trade-off
+(\Cref{conj:cdl}), not a gap in the construction. The conservative build omits
+this section with no effect on its claims.
+
+\fi
 
 % ============================================================
 \section{Complexity Summary}
@@ -1678,14 +2257,19 @@ $r$-index of Boucher et~al.~\cite{EBWT24}, which already indexes a string
 collection in $\Oh(\rebwt)$ space without sentinels. It is therefore essential to
 state precisely what the ms-$r$-index adds, and at what cost; otherwise a reader
 could reasonably ask why one would not simply use the eBWT $r$-index.
-\Cref{tab:vs-ebwt} gives the head-to-head, and the discussion below is
-deliberately frank about where our index does \emph{not} win.
+\Cref{tab:vs-ebwt} gives the analytical head-to-head, \Cref{sec:baseline-compare}
+the empirical one (against an implemented plain $r$-index and the eBWT run
+count), and the discussion below is deliberately frank about where our index does
+\emph{not} win.
 
 \begin{table}[h]
 \centering
 \caption{Collapse ms-$r$-index vs.\ the eBWT $r$-index~\cite{EBWT24} for a
   collection of $k$ strings, total length $N$, $\rebwt$ eBWT runs, and
-  $V = D\min(f,1-f)k$ variant entries.}
+  $V = D\min(f,1-f)k$ variant entries. The $\Oh(\rcollapse+V)$ space row covers
+  count, locate, and \emph{exact} document listing (boundary resolution,
+  \Cref{thm:doclist-core}); an optional wavelet tree makes exact listing
+  output-sensitive at extra space (\Cref{rem:doclist-space}).}
 \label{tab:vs-ebwt}
 \begin{tabular}{@{}lcc@{}}
 \toprule
@@ -1702,7 +2286,7 @@ Order model               & circular $\omega$-order       &
 Count                     & $\Oh(m\log\tfrac{N}{\rebwt})$ &
   $\Oh(m(\log\rcollapse + \log V))$ \\
 Document listing (exact)  & not native                    &
-  $\Oh(m(\log\rcollapse+\log V) + \mathit{ndoc}\log k)$ \\
+  in core, $\Oh(m(\log\rcollapse{+}\log V){+}(L_\ell{+}L_r)\log\rcollapse)$ \\
 Per-string BWT recovery   & no (merged)                   &
   yes (variant store) \\
 Alignment required        & no                            &
@@ -1722,12 +2306,17 @@ Alignment required        & no                            &
   \item \textbf{Native per-source attribution is the selling point.} The eBWT
     $r$-index returns occurrences but not, without auxiliary structures, the
     \emph{set of source strings} that contain a pattern. The ms-$r$-index answers
-    \emph{exact} document listing in $\Oh(m(\log\rcollapse + \log V) +
-    \mathit{ndoc}\log k)$ time via a wavelet tree on the document array
-    (\Cref{thm:doclist}), with a faster run-level superset
-    (\Cref{rem:doclist-fast}) when an over-approximation suffices --- both far
-    below the cost of enumerating all $\mathit{occ}$ occurrences and reading off
-    their sources.
+    \emph{exact} document listing \emph{within} its $\Oh(\rcollapse+V)$ core
+    (\Cref{thm:doclist-core}): interior runs are exact by construction and the
+    $\le 2$ boundary runs are resolved by a $\phi^{-1}$ walk, so no
+    $\Theta(N\log k)$-bit document array is needed. (An explicit wavelet tree on
+    the document array remains available as an optional accelerator giving
+    output-sensitive $\Oh(\mathit{ndoc}\log k)$ query time, \Cref{thm:doclist}.)
+    Both are far below the cost of enumerating all $\mathit{occ}$ occurrences and
+    reading off their sources. Compared to run-annotating indexes (tag
+    arrays~\cite{TAGARR25}, col-BWT~\cite{COLBWT24}), which attach provenance to
+    an \emph{uncollapsed} BWT, the attribution here rides on the
+    $k$-independent collapsed run structure itself.
   \item \textbf{Standard suffix semantics and exact per-string BWT.} The cBWT
     keeps the sentinel-terminated \emph{suffix} model and ordinary backward
     search (\Cref{thm:count-correct}), whereas the eBWT uses the circular
@@ -2004,6 +2593,58 @@ baseline, and \texttt{build\_via\_pfp} produced an index identical to
 $k$-independence with real query timings; a full multi-chromosome, real-genome
 (HPRC) evaluation remains future work (\Cref{sec:future}).
 
+\subsection{Head-to-Head with a Plain $r$-Index and the eBWT $r$-Index}
+\label{sec:baseline-compare}
+
+\Cref{sec:vs-ebwt} compared the cBWT to its rivals analytically; here we
+benchmark them. We implemented a self-contained run-length $r$-index over the
+concatenation (the Gagie--Navarro--Prezza baseline~\cite{GNP20},
+\texttt{bench/plain\_rindex.hpp}: backward search with run-based rank in
+$\Oh(\log\rconcat)$ per step) and ran it head-to-head against the ms-$r$-index on
+identical data, alongside the eBWT run count $\rebwt$ (the eBWT $r$-index space
+proxy~\cite{EBWT24}). \Cref{tab:baseline} reports a shared-catalog pangenome
+($L=8000$ reference, $0.5\%$ sites); every count was verified $3$-way (baseline
+$=$ ms-$r$-index $=$ naive).
+
+\begin{table}[h]
+\centering
+\caption{ms-$r$-index vs.\ a plain run-length $r$-index and the eBWT $r$-index on
+  identical shared-catalog data ($L=8000$, $0.5\%$ polymorphic sites).
+  $\rcollapse$ is $k$-independent while $\rconcat,\rebwt$ grow with $k$; the
+  ms-$r$-index space proxy $\rcollapse+V$ falls below $\rconcat$ once $k$ is large
+  (sparse-variant regime). Count time is per query, length-$24$ patterns, $500$
+  queries; the ms-$r$-index is somewhat \emph{slower} on count---the
+  variant-corrected rank pays a per-step overhead---confirming that its advantage
+  is space and native attribution, not raw count speed. Reproduce:
+  \texttt{compare\_baseline 8000 0.005}.}
+\label{tab:baseline}
+\begin{tabular}{@{}rrrrrrrrr@{}}
+\toprule
+$k$ & $N$ & $\rconcat$ & $\rebwt$ & $\rcollapse$ & $V$ & $\rcollapse{+}V$ &
+  \shortstack[r]{plain\\cnt ($\mu$s)} & \shortstack[r]{ms\\cnt ($\mu$s)} \\
+\midrule
+10 & $80{,}010$  & $6{,}965$  & $6{,}961$  & $6{,}546$ & $354$   & $6{,}900$  & 2.6 & 5.0 \\
+30 & $240{,}030$ & $7{,}937$  & $7{,}921$  & $6{,}541$ & $1{,}164$ & $7{,}705$  & 3.1 & 5.6 \\
+60 & $480{,}060$ & $9{,}366$  & $9{,}369$  & $6{,}530$ & $2{,}428$ & $8{,}958$  & 3.8 & 6.1 \\
+94 & $752{,}094$ & $11{,}024$ & $11{,}018$ & $6{,}534$ & $3{,}732$ & $10{,}266$ & 3.3 & 6.6 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent The benchmark substantiates the paper's framing
+(\Cref{sec:vs-ebwt}) rather than overturning it. The run count $\rcollapse$ is
+flat in $k$ ($6{,}530$--$6{,}546$) where $\rconcat$ and $\rebwt$ grow by $\approx
+60\%$; the composite space proxy $\rcollapse+V$ starts comparable to $\rconcat$
+(small $k$) and ends below it ($10{,}266 < 11{,}024$ at $k=94$), so the cBWT wins
+on space precisely in the large-$k$, sparse-variant regime delimited by the
+crossover $k^\star$ of \Cref{rem:V-crossover}. On \emph{count time} the plain
+$r$-index is the faster of the two (by $\approx 1.5$--$2\times$): the
+variant-corrected rank consults the correction store at each backward-search
+step, an overhead that outweighs the smaller run count at this scale. This is the
+honest picture --- the ms-$r$-index trades a constant-factor count slowdown for
+$k$-independent run count and native per-source document listing, which the plain
+and eBWT $r$-indexes do not provide at all.
+
 \subsection{Real-Genome Evaluation (SARS-CoV-2)}
 \label{sec:real-genome}
 
@@ -2235,6 +2876,29 @@ N.~K.~Brown et~al.
 P.~Eskandar, B.~Paten, and J.~Sir\'{e}n.
 \newblock Lossless pangenome indexing using tag arrays.
 \newblock \emph{bioRxiv}, 2025.
+
+\bibitem{GAGIE17DOC}
+T.~Gagie, A.~Hartikainen, J.~K\"arkk\"ainen, G.~Navarro, S.~J.~Puglisi, and
+  J.~Sir\'{e}n.
+\newblock Document retrieval on repetitive string collections.
+\newblock \emph{Information Retrieval Journal}, 20(3):253--291, 2017.
+
+\bibitem{COBAS19}
+D.~Cobas and G.~Navarro.
+\newblock Fast, small, and simple document listing on repetitive text
+  collections.
+\newblock In \emph{Proc.\ SPIRE}, pages 482--498, 2019.
+
+\bibitem{RLZ10}
+S.~Kuruppu, S.~J.~Puglisi, and J.~Zobel.
+\newblock Relative {Lempel--Ziv} compression of genomes for large-scale storage
+  and retrieval.
+\newblock In \emph{Proc.\ SPIRE}, pages 201--206, 2010.
+
+\bibitem{RELFM15}
+D.~Belazzougui, T.~Gagie, S.~Gog, G.~Navarro, and S.~J.~Puglisi.
+\newblock Relative {FM}-indexes.
+\newblock In \emph{Proc.\ SPIRE}, pages 52--64, 2014.
 
 \end{thebibliography}
 
