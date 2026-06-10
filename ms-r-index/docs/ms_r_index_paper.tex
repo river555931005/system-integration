@@ -2894,12 +2894,42 @@ For the typical case of rare variants ($f \ll 0.5$), $V$ is small, and the
 total space $\Oh(\rcollapse + V)$ remains much smaller than $\Oh(\rconcat)$
 for large $k$.
 
-Our C++ benchmark (\Cref{sec:cpp-benchmark}) already confirms $k$-independence at
-chromosome-arm scale ($N\approx10^7$) on a worst-case random reference. For
-future work, we plan to evaluate on full-scale \emph{real} pangenomic datasets
-(assembled HPRC chromosome collections), where the reference is repetitive and
-should compress substantially better, and to measure end-to-end query
-performance against MONI~\cite{MONI22} and Movi~\cite{MOVI24}.
+\paragraph{What the real-genome evaluation does and does not establish.}
+We are deliberately careful to separate two distinct claims, because the real
+data supports one strongly and the other only conditionally. The \emph{primary}
+claim --- that $\rcollapse$ is nearly $k$-independent --- is directly confirmed on
+a real genome: in \Cref{tab:real-genome}(A) and (C), $\rcollapse$ stays flat
+($\approx 21{,}900$, resp.\ $23{,}000$--$25{,}000$) while $\rconcat$ grows with
+$k$, and $\rcollapse$ tracks the real $r_{\mathrm{ref}}=21{,}518$. The
+\emph{secondary} quantity --- the absolute space \emph{savings} --- is small on
+this particular collection ($1$--$4\%$ at $k\le74$) for an honest and entirely
+non-accidental reason: these $74$ isolates are mutually $99.6\%$ identical, so
+$\rconcat$ itself barely grows with $k$, and with little $\rconcat$ growth there
+is little to save (\Cref{rem:V-crossover}'s crossover $k^\star$ is not reached).
+Large savings require a regime where $\rconcat$ grows steeply --- large $k$ with a
+non-trivial number of segregating sites --- which our synthetic
+(\Cref{tab:experimental}: $61\%$ at $k=64$) and shared-catalog C++ benchmarks
+(\Cref{tab:baseline}: $\rcollapse+V<\rconcat$ at $k=94$) exhibit but a
+near-clonal viral panel does not. The evaluation therefore establishes
+$k$-independence on real sequence and the necessity/sufficiency of alignment
+(\Cref{tab:real-genome}(B) vs (C)), but \emph{not} a large real-data space win;
+the honest reading is that the method's space advantage is real but
+regime-specific, and demonstrating it at scale needs a genuinely repetitive,
+high-$k$ real collection.
+
+\paragraph{The principal remaining gap.} That collection is an assembled,
+multi-haplotype real pangenome (e.g.\ HPRC chromosomes), where the reference is
+repetitive (so $r_{\mathrm{ref}}$, hence $\rcollapse$, is far below $N$) and $k$
+reaches the dozens-to-hundreds at which $\rconcat$ blows up. We do not evaluate it
+here for a concrete engineering reason rather than an oversight: our construction
+is in-memory (\Cref{rem:construction-impl}), so a multi-gigabase concatenation
+exceeds the prototype's footprint; a true external-memory/streaming BigBWT build
+(\Cref{sec:future}) is the prerequisite, and we flag it as the single most
+important next step. Our C++ benchmark (\Cref{sec:cpp-benchmark}) already confirms
+$k$-independence at chromosome-arm scale ($N\approx10^7$) on a worst-case random
+reference; the missing piece is the repetitive, high-$k$ \emph{real} input, on
+which we also plan end-to-end query comparison against MONI~\cite{MONI22} and
+Movi~\cite{MOVI24}.
 
 
 % ============================================================
