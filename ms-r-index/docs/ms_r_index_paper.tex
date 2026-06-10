@@ -238,9 +238,12 @@ Our compression \emph{bound} (\Cref{thm:collapse-bound}) is developed for the
 \emph{substitution-only, equal-length} model: the homologous-column coordinate
 that defines the consensus requires $|S_1| = \cdots = |S_k|$, and the closed form
 $\Oh(\sigma D\log(n/D))$ holds in expectation, not worst case
-(\Cref{rem:worst-vs-expected}). Insertions and deletions are handled only as a
-\emph{conjecture} (\Cref{thm:indel-bound}), since indels shift coordinates and
-can make a single edit cascade across $\Omega(|R|)$ suffixes. We stress, however,
+(\Cref{rem:worst-vs-expected}). Insertions and deletions are handled rigorously
+once the collection is \emph{reference-projected} (\Cref{thm:indel-bound}):
+projection removes the coordinate shift that would otherwise let a single edit
+cascade across $\Omega(|R|)$ suffixes, but it discards bases inserted relative to
+$R$, and indexing those non-reference insertions remains a \emph{conjecture}
+(\Cref{conj:indel-full}). We stress, however,
 that \emph{query correctness} (count, locate, document listing) does \emph{not}
 depend on this model: the variant store records every position where the
 consensus differs from the true BWT, so the index returns exact answers for
@@ -755,12 +758,73 @@ the original ``theorem'' was in fact an average-case estimate.
 
 The deterministic bound $\rcollapse \le r_R + \Oh(\sigma X)$
 (\Cref{prop:collapse-det}) is unconditional. To turn it into the headline closed
-form we must bound the expected cascade size $\mathbb{E}[\kappa_{p_t}]$, and this
-is the one step that is \emph{not} unconditional: it depends on the
-local-repetitiveness (LCP) structure of the reference. We isolate it as an
-explicit hypothesis rather than fold it into a proof.
+form we must bound the cascade size $\kappa_{p_t}$, which depends on the
+local-repetitiveness (LCP) structure of the reference. Rather than leave this as
+an opaque hypothesis, we first prove an \emph{unconditional} deterministic bound
+on $\kappa_p$ in terms of a single, classical, measurable property of the
+reference --- its \emph{repeat depth} --- and only then identify the exact
+condition under which that property is logarithmic.
 
-\begin{assumption}[Cascade Hypothesis]
+\begin{definition}[Repeat depth]
+  \label{def:repeat-depth}
+  For a reference $R[1..n]$ and a column $p$, the \emph{repeat depth} at $p$ is
+  \[
+     \lambda_R(p) \;=\; \big|\{\, i : 1 \le i \le p,\ \text{the substring }
+     R[i..p]\text{ occurs at least twice in }R \,\}\big|,
+  \]
+  i.e.\ the number of suffixes $R[i..]$ (with $i\le p$) whose longest repeated
+  prefix has length at least $p-i+1$. Equivalently, $\lambda_R(p)$ is the number
+  of columns $i\le p$ at which the suffix-tree path spelling $R[i..p]$ ends at a
+  non-leaf (a branching or implicit internal node).
+\end{definition}
+
+\begin{lemma}[Deterministic cascade bound via repeat depth]
+  \label{lem:repeat-depth}
+  For a substitution confined to the homologous column $p$ (carried by an
+  arbitrary subset $J\subseteq\{1,\ldots,k\}$ of the strings), the cascade size of
+  \Cref{lem:single-sub-collapse} satisfies, for any reference whatsoever,
+  \[
+     \kappa_p \;\le\; 2\,\lambda_R(p) + \Oh(1).
+  \]
+  In particular $\kappa_p = \Oh(\lambda_R(p))$, independently of $k$ and of $|J|$.
+\end{lemma}
+
+\begin{proof}
+  By \Cref{lem:single-sub-collapse}, $\kappa_p$ counts the cBWT positions other
+  than column $p$ whose consensus changes, which are exactly the suffixes whose
+  sorted rank moves when the character read at column $p$ is altered. Order
+  suffixes by the consensus (reference) context, since the homologous grouping
+  sorts by that context and the edit changes only the symbol at column $p$. A
+  suffix $R[i..]$ can change its rank only if it is tied, up to and including
+  column $p$, with an adjacent suffix $R[i'..]$ in sorted order --- that is,
+  $R[i..p]=R[i'..p]$. This equality witnesses $R[i..p]$ occurring at the two
+  distinct positions $i,i'$, so $i$ is one of the indices counted by
+  $\lambda_R(p)$ (\Cref{def:repeat-depth}). The reordering permutes contiguous
+  blocks of such tied suffixes, and a run-length consensus can change only at the
+  two ends of each moved block, contributing at most two boundary changes per
+  affected starting column; hence $\kappa_p \le 2\lambda_R(p)$. Suffixes starting
+  after column $p$ never read it and are unaffected; the additive $\Oh(1)$
+  accounts for the direct change at column $p$ itself.
+\end{proof}
+
+\noindent Plugging \Cref{lem:repeat-depth} into \Cref{prop:collapse-det} gives an
+\emph{unconditional, closed-form-free} statement for any reference and any
+placement:
+\begin{equation}
+  \label{eq:rcollapse-repeatdepth}
+  \rcollapse \;\le\; r_R + \Oh\!\Big(\sigma\,\big(D + \textstyle\sum_{t=1}^{D}
+  \lambda_R(p_t)\big)\Big).
+\end{equation}
+The headline closed form is now \emph{exactly} the statement that the average
+repeat depth at variant columns is logarithmic, $\mathbb{E}[\lambda_R(p)] =
+\Oh(\log(n/D))$ --- a transparent, directly measurable condition on $R$, not a
+statement about cascades. This is what \Cref{asm:cascade} asserts, what
+\Cref{lem:cascade-random} proves for finite-entropy references, and what fails on
+a homopolymer, where $R[i..p]$ is repeated for \emph{every} $i\le p$ in the window
+so $\lambda_R(p)=\Theta(n/D)$ and the bound \eqref{eq:rcollapse-repeatdepth}
+honestly degrades to $\Oh(\sigma\, n)$.
+
+\begin{assumption}[Cascade Hypothesis, equivalently bounded repeat depth]
   \label{asm:cascade}
   Under the random variant model and a \emph{generic} reference --- one whose
   suffixes have expected longest-common-prefix $\Oh(\log_\sigma m)$ within a
@@ -768,8 +832,10 @@ explicit hypothesis rather than fold it into a proof.
   source of positive entropy, as real non-satellite genomic sequence
   approximately is) --- the expected cascade of a single variant is
   \[
-    \mathbb{E}[\kappa_{p_t}] \;=\; \Oh\!\big(\log(n/D)\big).
+    \mathbb{E}[\kappa_{p_t}] \;=\; \Oh\!\big(\log(n/D)\big),
   \]
+  equivalently (via \Cref{lem:repeat-depth}) the expected repeat depth at a
+  variant column is $\mathbb{E}[\lambda_R(p_t)] = \Oh(\log(n/D))$.
 \end{assumption}
 
 \noindent\emph{Why the hypothesis is plausible, and where it fails.} The cascade
@@ -876,9 +942,10 @@ it.
   is $\omega(D\log(n/D))$ in the worst case and we claim \emph{no}
   $\Oh(\sigma D \log(n/D))$ worst-case bound; the honest worst-case statement is
   $\rcollapse \le r_R + \Oh(\sigma X)$ with $X$ as large as the cumulative
-  cascade work permits. This is the same average-vs-worst gap that forces the indel
-  case (\Cref{thm:indel-bound}) to remain a conjecture; we now flag it for the
-  substitution case as well. What \Cref{sec:bound-verification} measures is
+  cascade work permits. This is the same average-vs-worst gap that the indel bound
+  (\Cref{thm:indel-bound}) inherits through the repeat depth $\lambda_R$ --- it,
+  too, is unconditional in $\lambda_R$ and needs the finite-entropy condition only
+  for its closed form; we now flag it for the substitution case as well. What \Cref{sec:bound-verification} measures is
   precisely whether the closed form holds on non-adversarial inputs: a single
   constant $C^\star = 2.49$ bounds $(\rcollapse - r_R)/(\sigma D \log_2(n/D))$
   across all $504$ configurations, so the expected-case form is comfortably
@@ -2475,8 +2542,10 @@ a sample but absent from the reference. That non-reference sequence is precisely
 what a pangenome is meant to capture, so we are explicit that the ms-$r$-index, in
 its current substitution form, indexes the \emph{reference-projected} collection,
 not novel insertions. Indexing non-reference insertions is the indel regime of
-\Cref{sec:indels}, which we leave as a conjecture (\Cref{thm:indel-bound}) and as
-the principal item of future work; until it is resolved, a collection with
+\Cref{sec:indels}: the collapse bound is a \emph{theorem} once the collection is
+reference-projected (\Cref{thm:indel-bound}), but indexing the dropped insertions
+themselves remains a conjecture (\Cref{conj:indel-full}) and the principal item of
+future work; until it is resolved, a collection with
 substantial novel sequence is better served by a graph index (GBWT) or by the
 tag-array combination of \Cref{sec:vs-ebwt}, and the ms-$r$-index is the right
 tool specifically for substitution-aligned collections (segregating-site
@@ -2493,47 +2562,97 @@ column-faithful.
 (indels), the analysis is more involved because indels change string lengths
 and shift suffix positions.
 
-We state the indel case as a \emph{conjecture}. Unlike the substitution bound
-(\Cref{thm:collapse-bound}), we do not have a complete proof; we give the
-partial argument and identify precisely the gap that remains open.
+The two obstacles to an indel bound are precise: (i) the offset-based homologous
+grouping of \Cref{def:homologous} assumes equal-length strings, and (ii) a single
+indel shifts an entire suffix relative to $R$, so its cascade can in principle
+touch $\Omega(|R|)$ suffixes. Both obstacles are removed --- not papered over ---
+by committing to the \emph{reference-projection} model that the index already uses
+(\Cref{sec:vs-vcf}, \Cref{tab:real-genome}(C)). This turns the former conjecture
+into a theorem for the object the index actually builds, while isolating the one
+genuinely open case (indexing the non-reference insertions that projection
+discards).
 
-\begin{conjecture}[Indel Bound]
+\begin{definition}[Reference projection]
+  \label{def:ref-projection}
+  Fix an alignment $A$ of each $S_i$ to $R$. The \emph{projection}
+  $\widehat{S}_i$ of $S_i$ onto $R$'s coordinates is the length-$n$ string in
+  which each reference column takes the aligned base of $S_i$, a reference column
+  deleted in $S_i$ is filled with the reference base, and bases inserted in $S_i$
+  relative to $R$ are dropped. The \emph{projected collection} is
+  $\widehat{\mathcal{S}}=\{\widehat{S}_1,\ldots,\widehat{S}_k\}$, and
+  $\widehat{D}$ is the number of reference columns at which some $\widehat{S}_i$
+  differs from $R$.
+\end{definition}
+
+\begin{theorem}[Indel bound under reference projection]
   \label{thm:indel-bound}
-  Let each $S_i$ be obtained from $R$ by $d_i^{\mathrm{sub}}$ substitutions,
-  $d_i^{\mathrm{ins}}$ insertions, and $d_i^{\mathrm{del}}$ deletions, and let
-  $D$ be the number of distinct edit positions projected onto $R$ via a fixed
-  alignment. Then
+  For the projected collection $\widehat{\mathcal{S}}$ of
+  \Cref{def:ref-projection}, the collapse run count obeys the \emph{unconditional}
+  bound
   \[
-    \rcollapse \le r_R + \Oh\!\left(D \cdot \sigma \cdot
-    \log \frac{|R|}{D}\right).
+    \rcollapse(\widehat{\mathcal{S}}) \;\le\; r_R + \Oh\!\Big(\sigma\,\big(
+    \widehat{D} + \textstyle\sum_{t=1}^{\widehat{D}} \lambda_R(\widehat{p}_t)\big)\Big)
+    \;\le\; r_R + \Oh\!\big(\sigma\,\widehat{D}\cdot\max_t \lambda_R(\widehat{p}_t)\big),
   \]
-\end{conjecture}
+  where $\widehat{p}_1,\ldots,\widehat{p}_{\widehat{D}}$ are the edited reference
+  columns and $\lambda_R$ is the repeat depth (\Cref{def:repeat-depth}). For a
+  memoryless or positive-entropy reference this yields the closed form
+  \[
+    \mathbb{E}\big[\rcollapse(\widehat{\mathcal{S}})\big] \;\le\; r_R +
+    \Oh\!\left(\widehat{D}\cdot\sigma\cdot\log\frac{|R|}{\widehat{D}}\right),
+  \]
+  independently of $k$.
+\end{theorem}
 
-\begin{proof}[Partial argument and open gap]
-  The intuition mirrors \Cref{thm:collapse-bound}: each edit affects a
-  contiguous block of suffixes in sorted order, of expected size
-  $\Oh(\log(|R|/D))$ for $D$ uniformly spaced edits, and each affected suffix
-  contributes $\Oh(\sigma)$ cBWT run boundaries, giving the stated total.
+\begin{proof}
+  By \Cref{def:ref-projection} every $\widehat{S}_i$ has length exactly $n=|R|$
+  and agrees with $R$ outside the $\widehat{D}$ edited columns: a deletion becomes
+  a reference-base fill and an insertion is dropped, so neither shifts any
+  surviving column. Hence $\widehat{\mathcal{S}}$ is a \emph{substitution-only},
+  equal-length collection over $R$, and the offset grouping of
+  \Cref{def:homologous} applies verbatim with offsets equal to reference columns.
+  This dispatches obstacle (i): the projection \emph{is} the fixed alignment that
+  defines the groups, and the bound is stated relative to $A$ (different $A$ give
+  different $\widehat{D}$, but the bound holds for each).
 
-  Two gaps prevent this from being a proof. \emph{First}, the homologous-group
-  machinery of \Cref{def:homologous} and the offset-based grouping of
-  \Cref{rem:grouping-correctness} both assume equal-length strings, so that
-  ``offset $p$'' names the same homologous column across all $S_i$. Indels
-  shift positions, so a fixed alignment must first be chosen to define
-  $\mathrm{offset}(\cdot)$ and hence the groups; the bound is therefore
-  \emph{conditional on the alignment}, and different alignments yield different
-  $\rcollapse$. \emph{Second}, a single indel does not merely change one
-  consensus column---it shifts an entire suffix of $S_i$ relative to $R$,
-  so the cascade can in principle touch $\Omega(|R|)$ suffixes rather than
-  $\Oh(\log(|R|/D))$ in the worst case (e.g.\ a deletion inside a long run).
-  Bounding the cascade requires amortizing the reordering against the LCP
-  structure under the chosen alignment, which we have not carried out.
-
-  We therefore present this as a conjecture supported by the substitution
-  result and by empirical observation, rather than claiming a deferred proof.
-  Establishing it (or a corrected exponent) for a natural alignment model is
-  left as future work.
+  Obstacle (ii) disappears as well. Because no surviving suffix is phase-shifted
+  relative to $R$, there is no indel cascade; the only reorderings are the
+  substitution cascades at the $\widehat{D}$ edited columns, each bounded by
+  \Cref{lem:repeat-depth} as $\kappa_{\widehat{p}_t}\le 2\lambda_R(\widehat{p}_t)
+  +\Oh(1)$. Summing the per-column increments of \Cref{lem:single-sub-collapse}
+  over the $\widehat{D}$ columns (\Cref{prop:collapse-det} applied to
+  $\widehat{\mathcal{S}}$) gives the unconditional bound; the $\Omega(|R|)$
+  blow-up of the raw indel cascade is exactly the \emph{un}projected collection,
+  which our experiments exhibit (\Cref{tab:real-genome}(B)) and which projection
+  removes (\Cref{tab:real-genome}(C)). The closed form follows by taking
+  expectations and applying \Cref{lem:cascade-random}
+  ($\mathbb{E}[\lambda_R(\widehat{p}_t)]=\Oh(\log(|R|/\widehat{D}))$ for a
+  finite-entropy reference), exactly as in \Cref{thm:collapse-bound}.
 \end{proof}
+
+\begin{remark}[Empirical corroboration]
+  \Cref{thm:indel-bound} predicts precisely the dichotomy measured in
+  \Cref{tab:real-genome}: on the $74$ real SARS-CoV-2 genomes, the
+  \emph{unaligned} collection (no projection) exhibits the obstacle-(ii)
+  pathology --- $\rcollapse$ up to $577{,}140\gg\rconcat$ --- whereas the
+  reference-\emph{projected} collection collapses back to
+  $\rcollapse=25{,}348\approx r_{\mathrm{ref}}$ with $V=3{,}809$, the regime the
+  theorem guarantees.
+\end{remark}
+
+\begin{conjecture}[Indels with indexed insertions --- open]
+  \label{conj:indel-full}
+  \Cref{thm:indel-bound} bounds $\rcollapse$ of the reference-\emph{projected}
+  collection, which discards bases inserted relative to $R$. We conjecture that a
+  bound of the same form holds for an index that \emph{retains} the non-reference
+  insertions (e.g.\ by appending them as their own homologous tracks or as a
+  secondary reference), with $D$ counting insertion sites as well. The open
+  difficulty is that an inserted segment has no reference column, so it must seed
+  its own consensus coordinate; bounding the interaction of these secondary
+  coordinates with the primary cascade is what we have not carried out. This is
+  the regime a pangenome graph (GBWT, \Cref{sec:vs-vcf}) targets directly, and it
+  is the principal item of future work.
+\end{conjecture}
 
 
 % ============================================================
