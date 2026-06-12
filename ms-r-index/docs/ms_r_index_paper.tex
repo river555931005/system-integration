@@ -1704,6 +1704,26 @@ store is consulted for LF-steps at variant positions.
   Over $\mathit{occ}$ occurrences, the total cost is as stated.
 \end{proof}
 
+% ===== WIP (branch paper-wip-uncertain): UNVERIFIED =====
+% Rigorous proof of thm:locate-phi + supporting Lemma R.
+% Pending: (1) numeric check of lem:rconcat-rcollapse against tab:baseline /
+% tab:real-genome, (2) a clean two-pass xelatex compile of both builds.
+% Do NOT merge into paper-four-fixes until both are done.
+\begin{lemma}[Run-count accounting; \textbf{WIP, unverified}]
+  \label{lem:rconcat-rcollapse}
+  $\rconcat \le \rcollapse + 2V$. In particular $\Oh(\rconcat)=\Oh(\rcollapse+V)$,
+  so suffix-array samples at all $\rconcat$ run boundaries occupy
+  $\Oh(\rcollapse+V)$ words.
+\end{lemma}
+
+\begin{proof}
+  $B$ is obtained from $\Bcollapse$ by overwriting exactly the $V$ positions of
+  $\mathcal{V}=\{i:\Bcollapse[i]\ne B[i]\}$ (\Cref{def:variant-positions}) with
+  their true characters. Changing a single symbol of a string changes its run
+  count by at most $+2$ (it can split one run into three). Applying this $V$
+  times, $\runs(B)\le\runs(\Bcollapse)+2V$, i.e.\ $\rconcat\le\rcollapse+2V$.
+\end{proof}
+
 \begin{theorem}[Locate via $\phi^{-1}$ and the Move structure]
   \label{thm:locate-phi}
   Augmenting the index with (i) an $r$-index-style predecessor structure for
@@ -1719,22 +1739,70 @@ store is consulted for LF-steps at variant positions.
   time per step (bounded forward scan).
 \end{theorem}
 
-\begin{proof}[Proof sketch]
-  After backward search yields $[\mathit{sp},\mathit{ep}]$ with one sampled SA
-  value (the toehold), the remaining occurrences are enumerated by repeatedly
-  applying $\phi^{-1}$, which maps an SA value to the next one in text order; with
-  samples at the $\rconcat$ run boundaries this visits each of the $\mathit{occ}$
-  occurrences without an intervening LF-walk, exactly as in the standard
-  $r$-index~\cite{GNP20}. Each step consults the variant store ($\Oh(\log V)$)
-  and the collapsed RLBWT ($\Oh(\log\rcollapse)$). The Move
-  structure~\cite{NT21} replaces the per-step binary search by an
-  $\Oh(1)$-amortized table lookup; variant positions are inserted as virtual run
-  splits so the Nishimoto--Tabei balancing bound on the forward scan still holds.
-  The reference implementation realizes both (\texttt{phi\_support.hpp},
+\begin{proof}
+  \emph{[\textbf{WIP, unverified} --- replaces the previous proof sketch; pending a
+  clean compile and the numeric check of \Cref{lem:rconcat-rcollapse}.]}
+  Write $\beta:=\rcollapse+V$. By \Cref{thm:variant-rank,thm:correction-ds} the
+  cBWT plus the variant store give, for any position $i$, the true character
+  $B[i]$ in $\Oh(\log V)$ time and the corrected rank
+  $\rank_c(B,i)=\rank_c(\Bcollapse,i)+\mathrm{correction}_c(i)$ in
+  $\Oh(\log\rcollapse+\log V)$ time. The text $T$, hence $\SA$, $\mathrm{ISA}$,
+  $\phi$ and $\phi^{-1}$, are unchanged by the collapse: it alters only the stored
+  representation of $B$, never $T$.
+
+  \emph{Step 1: $\phi^{-1}$ is collapse-invariant, in $\Oh(\beta)$ space.} As in
+  the $r$-index~\cite{GNP20}, $\phi^{-1}(j)=\SA[\mathrm{ISA}[j]+1]$ is piecewise
+  constant-shift with breakpoints at the $\rconcat$ run boundaries of $B$; storing
+  $\SA$ at those boundaries answers $\phi^{-1}$ by one predecessor query in
+  $\Oh(\log\rconcat)$ time and $\Oh(\rconcat)$ words. Since $B$ is reconstructible
+  from $(\Bcollapse,\mathcal{V})$ and we sample $\SA$ at all $\rconcat$ true-run
+  boundaries (the primary $2\rcollapse$ samples augmented by the secondary
+  boundary samples of \Cref{sec:datastructure}), the structure applies verbatim.
+  By \Cref{lem:rconcat-rcollapse} this is $\Oh(\beta)$ words and each step costs
+  $\Oh(\log\rconcat)=\Oh(\log\rcollapse+\log V)$.
+
+  \emph{Step 2: toehold.} Backward search with corrected rank reproduces, at every
+  step, the exact interval $[\mathit{sp},\mathit{ep}]$ of the true-BWT $r$-index
+  (\Cref{thm:count-correct}). The standard toehold maintenance --- carry
+  $\SA[\mathit{ep}]$ and refresh it from the $\SA$ sample at the boundary of the
+  run of $c$ met at the active end --- needs only the true character $B[\cdot]$
+  (from the variant store) and an $\SA$ sample at that true run boundary (Step 1).
+  Hence after $m$ steps we hold $\SA[\mathit{ep}]$ at cost
+  $\Oh(m(\log\rcollapse+\log V))$.
+
+  \emph{Step 3: enumeration (stated bound).} The remaining occurrences
+  $\SA[\mathit{ep}-1],\dots,\SA[\mathit{sp}]$ form the $\phi^{-1}$-orbit of the
+  toehold; each is produced by one $\phi^{-1}$ step (Step 1), with no intervening
+  LF-walk and no $N/\rconcat$ factor. Over $\mathit{occ}$ occurrences this is
+  $\Oh(\mathit{occ}(\log\rcollapse+\log V))$, giving the claimed
+  $\Oh\!\big((m+\mathit{occ})(\log\rcollapse+\log V)\big)$ time in $\Oh(\beta)$
+  space using only a predecessor structure --- the Move structure is not required
+  for the \emph{stated} bound.
+
+  \emph{Step 4: Move strengthening ($\Oh(m+\mathit{occ})$ amortized).} The
+  corrected LF equals the true $\LF$ of $B$, a bijection of $[1..N{+}k]$; on a
+  maximal run of equal true character $c$ starting at $s$,
+  $\LF(i)=C[c]+\rank_c(B,s)+(i-s)$ is a constant shift, so corrected-LF is an
+  interval-shift bijection whose pieces are the $\rconcat\le\rcollapse+2V$ true
+  runs (the $\rcollapse$ collapsed runs refined by virtual splits at the $V$
+  variant positions). Apply Nishimoto--Tabei balancing~\cite{NT21}. Both
+  refinements --- the variant virtual splits and NT's balancing splits --- are
+  \emph{value-preserving}: splitting a constant-shift interval at an interior point
+  yields two intervals with the same shift, so the represented function is
+  unchanged and only the partition is refined. Balancing the $\Oh(\beta)$ pieces
+  therefore yields $\Oh(\beta)$ balanced pieces (blow-up bounded by the balancing
+  parameter $d$; the observed forward scan $<4$ is the $d{=}4$ regime) with
+  $\Oh(1)$-amortized move in $\Oh(\beta)$ words. The same construction over
+  $\phi^{-1}$ (also an interval-shift bijection with $\Oh(\beta)$ pieces) gives
+  $\Oh(1)$-amortized $\phi^{-1}$. Substituting both yields $\Oh(m+\mathit{occ})$
+  amortized time, of which the stated bound is a loose upper bound.
+
+  The reference implementation realizes both structures (\texttt{phi\_support.hpp},
   \texttt{move\_structure.hpp}); \texttt{test\_goals.cpp} verifies
-  $\textsc{locate-via-move} = \textsc{locate} = \text{naive}$ and a forward scan
-  bounded below the balancing parameter ($<4$) for all tested $k$ up to $200$.
+  $\textsc{locate-via-move}=\textsc{locate}=\text{naive}$ and a forward scan $<4$
+  for all tested $k$ up to $200$.
 \end{proof}
+% ===== end WIP =====
 
 \subsection{Document Listing Query}
 
